@@ -97,6 +97,7 @@ footer{color:var(--muted);font-size:.85rem;max-width:65ch}
   <h2>Dodaj wcześniejszy cykl</h2>
   <div class="sub">Cykle z papierowych kart. Dodawaj od najstarszego do najnowszego.</div>
   <label class="field">Długość cyklu w dniach<input type="number" id="histLen" min="15" max="90" required></label>
+  <label class="row"><input type="checkbox" id="histObs" checked> Cykl był obserwowany na karcie (odznacz, jeśli znana jest tylko długość)</label>
   <label class="row"><input type="checkbox" id="histRise" checked> Był wzrost temperatury (cykl dwufazowy)</label>
   <div class="row"><button class="primary" value="ok">Dodaj</button><button value="cancel" formnovalidate>Anuluj</button></div>
 </form></dialog>
@@ -122,9 +123,16 @@ function cervScore(d){
 }
 // Reguła obliczeniowa: ostatni dzień niepłodności przedowulacyjnej
 function calcRule(history){
-  const n=history.length+1, lens=history.map(h=>h.len);
-  if(n<=3) return {n,day:null,why:'Cykle 1–3: nie korzystamy z obliczeń, fazy niepłodności przedowulacyjnej nie wyznaczamy.'};
+  // n = numer obserwowanego cyklu; cykle z samą znaną długością (obs:false) liczą się tylko do długości
+  const n=history.filter(h=>h.obs!==false).length+1, lens=history.map(h=>h.len);
+  if(n===1) return {n,day:null,why:'Pierwszy obserwowany cykl: fazy niepłodności przedowulacyjnej nie wyznaczamy.'};
   if(!history[history.length-1].rise) return {n,day:null,why:'Poprzedni cykl był jednofazowy (bez wzrostu PTC), więc w tym cyklu nie wyznaczamy fazy niepłodności przedowulacyjnej.'};
+  if(n<13&&lens.length>=12){
+    const m=Math.min(...lens.slice(-12)), d=m-20;
+    const w=`Znane są długości 12 poprzednich cykli, więc już od 2. obserwowanego cyklu: najkrótszy (${m}) − 20 = ${d}. Wyjątek dotyczy kobiety, która dobrze obserwuje śluz.`;
+    return d<1?{n,day:null,why:w+' Wynik poniżej 1, więc brak fazy niepłodności przedowulacyjnej.'}:{n,day:d,why:w};
+  }
+  if(n<=3) return {n,day:null,why:'Cykle 1–3: nie korzystamy z obliczeń, fazy niepłodności przedowulacyjnej nie wyznaczamy.'};
   let day,why;
   if(n<=6){
     const m=Math.min(...lens);
@@ -201,7 +209,8 @@ function interpret(history,days,override){
   if(!mucusPeak) missing.push('szczyt śluzu i trzy dni po nim');
   if(cervObserved&&!cervPeak) missing.push('szczyt szyjki i trzy dni po nim');
   if(!missing.length) end=Math.max(t3,mucusPeak+3,cervObserved?cervPeak+3:0);
-  return {calc,last,firstMucus,firstHF,firstCerv,cervObserved,fertileStart,startWhy,rise,mucusPeak,mucusPeakProv,cervPeak,t3,end,missing};
+  const gap=(t3&&mucusPeak)?Math.abs(rise.first-mucusPeak):0;
+  return {gap,calc,last,firstMucus,firstHF,firstCerv,cervObserved,fertileStart,startWhy,rise,mucusPeak,mucusPeakProv,cervPeak,t3,end,missing};
 }
 function dayStatus(r,d){
   if(d<r.fertileStart) return 'pre';
@@ -257,7 +266,7 @@ function load(hot){
 const $=id=>document.getElementById(id);
 const dateOf=n=>{const d=parseIso(cur().cycle.start);d.setDate(d.getDate()+n-1);return d};
 const todayDay=()=>(state.example||view!=null)?null:dayDiff(state.cycle.start,iso(new Date()))+1;
-function nDays(r){ if(view!=null) return Math.min(60,Math.max(32,state.history[view].len+1,r.last)); const t=todayDay()||0;return Math.min(60,Math.max(32,r.last+3,t<=60?t+1:0));}
+function nDays(r){ if(view!=null) return Math.min(150,Math.max(32,state.history[view].len+1,r.last)); const t=todayDay()||0;return Math.min(150,Math.max(32,r.last+3,t<=150?t+1:0));}
 const day=n=>state.cycle.days[n]||(state.cycle.days[n]={});
 
 function chart(r,N){
@@ -356,7 +365,7 @@ function editor(){
 }
 
 function statusBox(r){
-  const t=todayDay(), d=t&&t<=60?t:null;
+  const t=todayDay(), d=t&&t<=150?t:null;
   if(!d){
     if(r.end) return `<section class="status safe"><b>Faza płodności kończy się wieczorem ${r.end}. dnia cyklu</b>Początek fazy płodności: dzień ${r.fertileStart}.</section>`;
     return `<section class="status fert"><b>Koniec fazy płodności jeszcze niewyznaczony</b>Początek fazy płodności: dzień ${r.fertileStart}.</section>`;
@@ -372,7 +381,7 @@ function steps(r){
   const h=cur().history, prev=h[h.length-1], ov=cur().cycle.override||{}, old=view!=null?state.history[view]:null;
   const li=(n,t,d)=>`<li><span class="n">${n}</span><div><div class="t">${t}</div><div class="d">${d}</div></div></li>`;
   let s='';
-  s+=li(1,`To ${r.calc.n}. obserwowany cykl`,r.calc.n<=3?'W pierwszych trzech cyklach nie korzystamy z obliczeń.':'Można korzystać z obliczeń.');
+  s+=li(1,`To ${r.calc.n}. obserwowany cykl`,r.calc.n<=3&&r.calc.day==null?'W pierwszych trzech cyklach nie korzystamy z obliczeń.':'Można korzystać z obliczeń.');
   s+=li(2,prev?(prev.rise?'Poprzedni cykl był dwufazowy':'Poprzedni cykl był jednofazowy'):'Brak poprzedniego cyklu',prev?(prev.rise?'Był wzrost PTC.':'Nie było wzrostu PTC, więc nie wyznaczamy niepłodności przedowulacyjnej.'):'Dodaj wcześniejsze cykle w historii, jeśli były obserwowane.');
   s+=li(3,r.calc.day!=null?`Ostatni dzień niepłodności przedowulacyjnej wg obliczeń: ${r.calc.day}`:'Brak dnia z obliczeń',r.calc.why);
   s+=li(4,`Faza płodności zaczyna się w dniu ${r.fertileStart}`,`Powód: ${r.startWhy}.${r.firstMucus?` Pierwszy śluz: dzień ${r.firstMucus}.`:''}`);
@@ -381,13 +390,13 @@ function steps(r){
   s+=li(6,r.mucusPeak?`Szczyt śluzu: dzień ${r.mucusPeak}, trzeci dzień po szczycie: ${r.mucusPeak+3}`:r.mucusPeakProv?`Szczyt śluzu wstępnie: dzień ${r.mucusPeakProv}`:'Szczyt śluzu jeszcze niewyznaczony',
     (r.mucusPeak?'Ostatni dzień ze śluzem o cechach wysoce płodnych. ':r.mucusPeakProv?`Potwierdzi się, gdy dni ${r.mucusPeakProv+1}–${r.mucusPeakProv+3} będą zapisane bez cech śluzu wysoce płodnego. `:'Szczyt ustala się następnego dnia, gdy śluz traci cechy wysoce płodne albo zanika. ')+
     (r.cervObserved?(r.cervPeak?`Szczyt szyjki: dzień ${r.cervPeak}, trzeci dzień po: ${r.cervPeak+3}.`:'Szczyt szyjki jeszcze niewyznaczony.'):'Szyjka nie jest obserwowana.')+
-    (old?(ov.mucus||ov.cerv?' Szczyt wpisany ręcznie.':''):`<div class="row" style="margin-top:6px"><label class="sub" for="ovM">Własny szczyt śluzu</label><input type="number" id="ovM" min="1" max="60" style="width:5em" value="${ov.mucus||''}"><label class="sub" for="ovC">Własny szczyt szyjki</label><input type="number" id="ovC" min="1" max="60" style="width:5em" value="${ov.cerv||''}"></div>`));
+    (old?(ov.mucus||ov.cerv?' Szczyt wpisany ręcznie.':''):`<div class="row" style="margin-top:6px"><label class="sub" for="ovM">Własny szczyt śluzu</label><input type="number" id="ovM" min="1" max="150" style="width:5em" value="${ov.mucus||''}"><label class="sub" for="ovC">Własny szczyt szyjki</label><input type="number" id="ovC" min="1" max="150" style="width:5em" value="${ov.cerv||''}"></div>`));
   let t;
   if(r.rise.status==='ok') t=li(7,`Trzecia temperatura powyżej linii: dzień ${r.t3}`,`Linia pokrywająca nad temperaturą ${fmtT(r.rise.cover)}°C (najwyższa z sześciu w dniach ${r.rise.lows[0]}–${r.rise.lows[5]}).`+(r.rise.exception?'<div class="note">Trzecia temperatura nie była o 0,2°C wyższa od najwyższej z sześciu, więc zgodnie z regułą policzono czwartą, która musi być tylko powyżej linii.</div>':' Warunek 0,2°C spełniony.'));
   else if(r.rise.status==='pending') t=li(7,'Skok PTC w toku',`Pierwsza wyższa temperatura: dzień ${r.rise.first}. ${r.rise.need}`);
   else t=li(7,'Skoku PTC jeszcze nie widać','Potrzeba sześciu niezakłóconych temperatur niższych i trzech kolejnych powyżej linii.');
   s+=t;
-  s+=li(8,r.end?`Koniec fazy płodności: wieczór dnia ${r.end}`:'Koniec fazy płodności niewyznaczony',r.end?'Najpóźniejszy z dni z punktów 6 i 7. Wieczorem tego dnia zaczyna się niepłodność poowulacyjna.':'Brakuje: '+r.missing.join(', ')+'.');
+  s+=li(8,r.end?`Koniec fazy płodności: wieczór dnia ${r.end}`:'Koniec fazy płodności niewyznaczony',r.end?'Najpóźniejszy z dni z punktów 6 i 7. Wieczorem tego dnia zaczyna się niepłodność poowulacyjna.'+(r.gap>3?`<div class="note">Szczyt śluzu i skok PTC dzieli ${r.gap} dni. W cyklu typowym rozbieżność nie przekracza 3 dni; taki cykl warto omówić z nauczycielem metody, a gdy się powtarza, z lekarzem.</div>`:''):'Brakuje: '+r.missing.join(', ')+'.');
   s+=li(9,'Statystyka cyklu',old?`Długość cyklu: ${old.len} dni. Faza lutealna: ${old.luteal?old.luteal+' dni':'nie wyznaczono'}.`:'Uzupełni się w tabeli poniżej. Długość cyklu i fazy lutealnej pojawi się po rozpoczęciu nowego cyklu.');
   return `<section><h2>Interpretacja krok po kroku</h2><ol class="steps">${s}</ol></section>`;
 }
@@ -399,7 +408,7 @@ function stats(r){
     ['Dzień wystąpienia pierwszego śluzu',r.firstMucus],['Pierwszy dzień śluzu wysoce płodnego',r.firstHF],['Dzień szczytu objawu śluzu',r.mucusPeak],['Dzień szczytu objawu śluzu +3',r.mucusPeak?r.mucusPeak+3:null],
     ['Dzień szczytu objawu szyjki',r.cervPeak],['Dzień szczytu objawu szyjki +3',r.cervPeak?r.cervPeak+3:null],['Trzeci dzień temperatury powyżej linii',r.t3]];
   if(old) rows.push(['Długość fazy lutealnej',old.luteal],['Długość cyklu',old.len]);
-  const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th><th>Karta</th></tr>${h.map((x,i)=>`<tr${i===view?' style="background:var(--safe-bg)"':''}><td>${i+1}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td><td>${x.days?(i===view?'otwarta':`<button type="button" data-act="view:${i}" aria-label="Pokaż kartę cyklu ${i+1}">Pokaż</button>`):'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
+  const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th><th>Karta</th></tr>${h.map((x,i)=>`<tr${i===view?' style="background:var(--safe-bg)"':''}><td>${i+1}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.obs===false?'tylko długość':x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td><td>${x.days?(i===view?'otwarta':`<button type="button" data-act="view:${i}" aria-label="Pokaż kartę cyklu ${i+1}">Pokaż</button>`):'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
   return `<section><h2>Statystyka cyklu</h2><table>${rows.map(x=>`<tr><td>${x[0]}</td><td class="num">${v(x[1])}</td></tr>`).join('')}</table></section>
   <section><h2>Historia cykli</h2>${hist}<div class="row" style="margin-top:12px"><button type="button" data-act="addHist">Dodaj wcześniejszy cykl</button>${h.length&&!state.example?'<button type="button" data-act="delHist">Usuń ostatni</button>':''}<button type="button" data-act="backup">Kopia danych</button></div></section>`;
 }
@@ -452,7 +461,7 @@ function act(a){
 
 function start(hot){
   state=load(hot);
-  if(!state.example){ const t=todayDay(); if(t>=1&&t<=60) state.sel=t; }
+  if(!state.example){ const t=todayDay(); if(t>=1&&t<=150) state.sel=t; }
   document.addEventListener('click',e=>{
     const b=e.target.closest('[data-act]'); if(b) return act(b.dataset.act);
     const svg=e.target.closest('#chartSvg');
@@ -482,7 +491,7 @@ function start(hot){
     if(e.submitter&&e.submitter.value!=='ok') return;
     const len=parseInt($('histLen').value); if(!len) return;
     if(state.example){ state=emptyState(iso(new Date())); }
-    state.history.push({len,rise:$('histRise').checked}); $('histLen').value=''; render(true);
+    state.history.push($('histObs').checked?{len,rise:$('histRise').checked}:{len,rise:true,obs:false}); $('histLen').value=''; render(true);
   });
   $('btnCopy').addEventListener('click',()=>{ const t=$('backupText'); t.select();
     (navigator.clipboard?navigator.clipboard.writeText(t.value):Promise.reject()).then(()=>$('backupMsg').textContent='Skopiowano.',()=>$('backupMsg').textContent='Zaznaczono tekst. Skopiuj go ręcznie.'); });
