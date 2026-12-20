@@ -241,7 +241,8 @@ function exampleState(){
 }
 function emptyState(start){return {example:false,history:[],cycle:{start,days:{},override:{}},sel:1};}
 
-let state;
+let state, view=null; // view: indeks cyklu z historii w podglądzie albo null
+const cur=()=>{ if(view==null) return state; const h=state.history[view]; return {history:state.history.slice(0,view),cycle:{start:h.start,days:h.days,override:h.override||{}}}; };
 function save(){ if(state.example) return; try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){} }
 function load(hot){
   try{const s=localStorage.getItem(KEY); if(s) return JSON.parse(s);}catch(e){}
@@ -251,13 +252,13 @@ function load(hot){
 
 // ---- Widok ----
 const $=id=>document.getElementById(id);
-const dateOf=n=>{const d=parseIso(state.cycle.start);d.setDate(d.getDate()+n-1);return d};
-const todayDay=()=>state.example?null:dayDiff(state.cycle.start,iso(new Date()))+1;
-function nDays(r){const t=todayDay()||0;return Math.min(60,Math.max(32,r.last+3,t<=60?t+1:0));}
+const dateOf=n=>{const d=parseIso(cur().cycle.start);d.setDate(d.getDate()+n-1);return d};
+const todayDay=()=>(state.example||view!=null)?null:dayDiff(state.cycle.start,iso(new Date()))+1;
+function nDays(r){ if(view!=null) return Math.min(60,Math.max(32,state.history[view].len+1,r.last)); const t=todayDay()||0;return Math.min(60,Math.max(32,r.last+3,t<=60?t+1:0));}
 const day=n=>state.cycle.days[n]||(state.cycle.days[n]={});
 
 function chart(r,N){
-  const W=22,RH=11,LW=88,days=state.cycle.days;
+  const W=22,RH=11,LW=88,days=cur().cycle.days;
   let ts=Object.values(days).filter(d=>d.t!=null).map(d=>d.t);
   const tMax=Math.max(3730,...ts.map(t=>Math.ceil(t/5)*5)), tMin=Math.min(3600,...ts.map(t=>Math.floor(t/5)*5));
   const rowsT=(tMax-tMin)/5+1, top=18, hT=rowsT*RH;
@@ -271,7 +272,7 @@ function chart(r,N){
     if(st==='fert'||st==='last') S+=`<rect x="${(d-1)*W}" y="${ry(13)}" width="${W}" height="${RB}" fill="var(--fertile-bg)"/>`;
     else S+=`<rect x="${(d-1)*W}" y="${ry(13)}" width="${W}" height="${RB}" fill="var(--safe-bg)"/>`;
   }
-  S+=`<rect x="${(state.sel-1)*W}" y="0" width="${W}" height="${H}" fill="var(--accent)" opacity=".14"/>`;
+  if(view==null) S+=`<rect x="${(state.sel-1)*W}" y="0" width="${W}" height="${H}" fill="var(--accent)" opacity=".14"/>`;
   for(let i=0;i<rowsT;i++){
     const t=tMax-i*5, yy=top+i*RH;
     L+=`<text x="${LW-6}" y="${yy+RH-2}" text-anchor="end" class="lab">${fmtT(t)}</text>`;
@@ -364,36 +365,37 @@ function statusBox(r){
 }
 
 function steps(r){
-  const h=state.history, prev=h[h.length-1], ov=state.cycle.override||{};
+  const h=cur().history, prev=h[h.length-1], ov=cur().cycle.override||{}, old=view!=null?state.history[view]:null;
   const li=(n,t,d)=>`<li><span class="n">${n}</span><div><div class="t">${t}</div><div class="d">${d}</div></div></li>`;
   let s='';
   s+=li(1,`To ${r.calc.n}. obserwowany cykl`,r.calc.n<=3?'W pierwszych trzech cyklach nie korzystamy z obliczeń.':'Można korzystać z obliczeń.');
   s+=li(2,prev?(prev.rise?'Poprzedni cykl był dwufazowy':'Poprzedni cykl był jednofazowy'):'Brak poprzedniego cyklu',prev?(prev.rise?'Był wzrost PTC.':'Nie było wzrostu PTC, więc nie wyznaczamy niepłodności przedowulacyjnej.'):'Dodaj wcześniejsze cykle w historii, jeśli były obserwowane.');
   s+=li(3,r.calc.day!=null?`Ostatni dzień niepłodności przedowulacyjnej wg obliczeń: ${r.calc.day}`:'Brak dnia z obliczeń',r.calc.why);
   s+=li(4,`Faza płodności zaczyna się w dniu ${r.fertileStart}`,`Powód: ${r.startWhy}.${r.firstMucus?` Pierwszy śluz: dzień ${r.firstMucus}.`:''}`);
-  const dist=Object.keys(state.cycle.days).filter(k=>state.cycle.days[k].dist);
+  const cd=cur().cycle.days, dist=Object.keys(cd).filter(k=>cd[k].dist);
   s+=li(5,'Obserwacje i pomiary',dist.length?`Zakłócone pomiary PTC (pominięte): dzień ${dist.join(', ')}.`:'Brak zakłóconych pomiarów.');
   s+=li(6,r.mucusPeak?`Szczyt śluzu: dzień ${r.mucusPeak}, trzeci dzień po szczycie: ${r.mucusPeak+3}`:'Szczyt śluzu jeszcze niewyznaczony',
     (r.mucusPeak?'Ostatni dzień ze śluzem o cechach wysoce płodnych. ':'Szczyt widać dopiero po trzech kolejnych dniach bez cech śluzu wysoce płodnego. ')+
     (r.cervObserved?(r.cervPeak?`Szczyt szyjki: dzień ${r.cervPeak}, trzeci dzień po: ${r.cervPeak+3}.`:'Szczyt szyjki jeszcze niewyznaczony.'):'Szyjka nie jest obserwowana.')+
-    `<div class="row" style="margin-top:6px"><label class="sub" for="ovM">Własny szczyt śluzu</label><input type="number" id="ovM" min="1" max="60" style="width:5em" value="${ov.mucus||''}"><label class="sub" for="ovC">Własny szczyt szyjki</label><input type="number" id="ovC" min="1" max="60" style="width:5em" value="${ov.cerv||''}"></div>`);
+    (old?(ov.mucus||ov.cerv?' Szczyt wpisany ręcznie.':''):`<div class="row" style="margin-top:6px"><label class="sub" for="ovM">Własny szczyt śluzu</label><input type="number" id="ovM" min="1" max="60" style="width:5em" value="${ov.mucus||''}"><label class="sub" for="ovC">Własny szczyt szyjki</label><input type="number" id="ovC" min="1" max="60" style="width:5em" value="${ov.cerv||''}"></div>`));
   let t;
   if(r.rise.status==='ok') t=li(7,`Trzecia temperatura powyżej linii: dzień ${r.t3}`,`Linia pokrywająca nad temperaturą ${fmtT(r.rise.cover)}°C (najwyższa z sześciu w dniach ${r.rise.lows[0]}–${r.rise.lows[5]}).`+(r.rise.exception?'<div class="note">Trzecia temperatura nie była o 0,2°C wyższa, więc policzono czwartą powyżej linii. Sprawdź tę regułę w swoich materiałach lub u nauczyciela NPR.</div>':' Warunek 0,2°C spełniony.'));
   else if(r.rise.status==='pending') t=li(7,'Skok PTC w toku',`Pierwsza wyższa temperatura: dzień ${r.rise.first}. ${r.rise.need}`);
   else t=li(7,'Skoku PTC jeszcze nie widać','Potrzeba sześciu niezakłóconych temperatur niższych i trzech kolejnych powyżej linii.');
   s+=t;
   s+=li(8,r.end?`Koniec fazy płodności: wieczór dnia ${r.end}`:'Koniec fazy płodności niewyznaczony',r.end?'Najpóźniejszy z dni z punktów 6 i 7. Wieczorem tego dnia zaczyna się niepłodność poowulacyjna.':'Brakuje: '+r.missing.join(', ')+'.');
-  s+=li(9,'Statystyka cyklu','Uzupełni się w tabeli poniżej. Długość cyklu i fazy lutealnej pojawi się po rozpoczęciu nowego cyklu.');
+  s+=li(9,'Statystyka cyklu',old?`Długość cyklu: ${old.len} dni. Faza lutealna: ${old.luteal?old.luteal+' dni':'nie wyznaczono'}.`:'Uzupełni się w tabeli poniżej. Długość cyklu i fazy lutealnej pojawi się po rozpoczęciu nowego cyklu.');
   return `<section><h2>Interpretacja krok po kroku</h2><ol class="steps">${s}</ol></section>`;
 }
 
 function stats(r){
-  const h=state.history, lens=h.map(x=>x.len).slice(-12), v=x=>x==null?'–':x;
+  const hc=cur().history, h=state.history, lens=hc.map(x=>x.len).slice(-12), v=x=>x==null?'–':x, old=view!=null?h[view]:null;
   const rows=[['Cykl nr',r.calc.n],['Najdłuższy z ostatnich '+lens.length+' cykli',lens.length?Math.max(...lens):null],['Najkrótszy z ostatnich '+lens.length+' cykli',lens.length?Math.min(...lens):null],
-    ['Wzrost temperatury w poprzednim cyklu',h.length?(h[h.length-1].rise?'tak':'nie'):null],['Dzień z obliczeń (najkrótszy minus 21/20)',r.calc.day],
+    ['Wzrost temperatury w poprzednim cyklu',hc.length?(hc[hc.length-1].rise?'tak':'nie'):null],['Dzień z obliczeń (najkrótszy minus 21/20)',r.calc.day],
     ['Dzień wystąpienia pierwszego śluzu',r.firstMucus],['Pierwszy dzień śluzu wysoce płodnego',r.firstHF],['Dzień szczytu objawu śluzu',r.mucusPeak],['Dzień szczytu objawu śluzu +3',r.mucusPeak?r.mucusPeak+3:null],
     ['Dzień szczytu objawu szyjki',r.cervPeak],['Dzień szczytu objawu szyjki +3',r.cervPeak?r.cervPeak+3:null],['Trzeci dzień temperatury powyżej linii',r.t3]];
-  const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th></tr>${h.map((x,i)=>`<tr><td>${i+1}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
+  if(old) rows.push(['Długość fazy lutealnej',old.luteal],['Długość cyklu',old.len]);
+  const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th><th>Karta</th></tr>${h.map((x,i)=>`<tr${i===view?' style="background:var(--safe-bg)"':''}><td>${i+1}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td><td>${x.days?(i===view?'otwarta':`<button type="button" data-act="view:${i}" aria-label="Pokaż kartę cyklu ${i+1}">Pokaż</button>`):'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
   return `<section><h2>Statystyka cyklu</h2><table>${rows.map(x=>`<tr><td>${x[0]}</td><td class="num">${v(x[1])}</td></tr>`).join('')}</table></section>
   <section><h2>Historia cykli</h2>${hist}<div class="row" style="margin-top:12px"><button type="button" data-act="addHist">Dodaj wcześniejszy cykl</button>${h.length&&!state.example?'<button type="button" data-act="delHist">Usuń ostatni</button>':''}<button type="button" data-act="backup">Kopia danych</button></div></section>`;
 }
@@ -401,17 +403,19 @@ function stats(r){
 let R;
 function render(keepScroll){
   const sc=$('scroll'), left=sc?sc.scrollLeft:null;
-  R=interpret(state.history,state.cycle.days,state.cycle.override);
-  const N=nDays(R); if(state.sel>N) state.sel=N;
+  const c=cur(), r=interpret(c.history,c.cycle.days,c.cycle.override);
+  if(view==null) R=r;
+  const N=nDays(r); if(view==null&&state.sel>N) state.sel=N;
   $('app').innerHTML=`<div class="top"><div><h1>Karta cyklu</h1><div class="sub">Metoda objawowo-termiczna podwójnego sprawdzenia · początek cyklu ${dateOf(1).toLocaleDateString('pl-PL')}</div></div>
-    <button type="button" class="primary" data-act="new">Nowy cykl</button></div>
+    ${view==null?'<button type="button" class="primary" data-act="new">Nowy cykl</button>':''}</div>
+  ${view!=null?`<section class="example"><div><strong>Podgląd zamkniętej karty: cykl nr ${view+1}.</strong><div class="sub">Karta tylko do odczytu, ${state.history[view].len} dni.</div></div><button type="button" class="primary" data-act="viewOff">Wróć do bieżącej karty</button></section>`:''}
   ${state.example?'<section class="example"><div><strong>To jest przykład: cykl Agnieszki z książeczki.</strong><div class="sub">Zmiany w przykładzie nie są zapisywane.</div></div><button type="button" class="primary" data-act="new">Zacznij własną kartę</button></section>':''}
-  ${statusBox(R)}
-  <section><h2>Karta obserwacji</h2>${chart(R,N)}<div class="sub" style="margin-top:8px">Dotknij kolumny, aby wybrać dzień. Różowa linia to linia pokrywająca.</div></section>
-  ${editor()}${steps(R)}${stats(R)}
+  ${statusBox(r)}
+  <section><h2>Karta obserwacji</h2>${chart(r,N)}<div class="sub" style="margin-top:8px">${view==null?'Dotknij kolumny, aby wybrać dzień. ':''}Różowa linia to linia pokrywająca.</div></section>
+  ${view==null?editor():''}${steps(r)}${stats(r)}
   <footer>Aplikacja liczy według reguł z karty i pokazuje, z której reguły wynika wynik. Nie zastępuje nauczyciela NPR ani lekarza. W razie wątpliwości przy interpretacji rozstrzyga nauczyciel metody.</footer>`;
   const s2=$('scroll');
-  if(keepScroll&&left!=null) s2.scrollLeft=left; else s2.scrollLeft=Math.max(0,(state.sel-1)*22-s2.clientWidth/2);
+  if(keepScroll&&left!=null) s2.scrollLeft=left; else s2.scrollLeft=view!=null?0:Math.max(0,(state.sel-1)*22-s2.clientWidth/2);
   save();
 }
 
@@ -420,6 +424,9 @@ function setTemp(v){
   if(v==null) delete o.t; else o.t=Math.round(v/5)*5;
 }
 function act(a){
+  if(a.startsWith('view:')||a==='viewOff'){ view=a==='viewOff'?null:+a.slice(5); render(); window.scrollTo(0,0); return; }
+  if(a==='delHist'){ state.history.pop(); if(view!=null&&view>=state.history.length) view=null; return render(true); }
+  if(view!=null&&!['addHist','backup'].includes(a)) return;
   const o=day(state.sel), p=a.split(':');
   if(a==='prev'){ if(state.sel>1) state.sel--; return render(); }
   if(a==='next'){ state.sel++; return render(); }
@@ -435,7 +442,6 @@ function act(a){
   else if(['atyp','pain','breast'].includes(a)) o[a]=!o[a];
   else if(a==='new'){ $('newStart').value=iso(new Date()); $('dlgNew').showModal(); return; }
   else if(a==='addHist'){ $('dlgHist').showModal(); return; }
-  else if(a==='delHist'){ state.history.pop(); }
   else if(a==='backup'){ $('backupText').value=JSON.stringify(state); $('backupMsg').textContent=''; $('dlgBackup').showModal(); return; }
   render(true);
 }
@@ -446,7 +452,7 @@ function start(hot){
   document.addEventListener('click',e=>{
     const b=e.target.closest('[data-act]'); if(b) return act(b.dataset.act);
     const svg=e.target.closest('#chartSvg');
-    if(svg){ const n=Math.floor((e.clientX-svg.getBoundingClientRect().left)/22)+1; if(n>=1){ state.sel=n; render(true); } }
+    if(svg&&view==null){ const n=Math.floor((e.clientX-svg.getBoundingClientRect().left)/22)+1; if(n>=1){ state.sel=n; render(true); } }
   });
   document.addEventListener('change',e=>{
     const id=e.target.id;
@@ -462,7 +468,7 @@ function start(hot){
       const len=dayDiff(state.cycle.start,s);
       if(len<10){ e.preventDefault(); $('newStart').setCustomValidity('Data musi być co najmniej 10 dni po początku bieżącego cyklu.'); $('newStart').reportValidity(); return; }
       const first=R.rise.status==='ok'?R.rise.first:null;
-      state.history.push({len,rise:R.rise.status==='ok',start:state.cycle.start,luteal:first?len-first+1:null,days:state.cycle.days});
+      state.history.push({len,rise:R.rise.status==='ok',start:state.cycle.start,luteal:first?len-first+1:null,days:state.cycle.days,override:state.cycle.override});
       state.cycle={start:s,days:{},override:{}};
     }
     state.sel=Math.max(1,todayDay()||1); render();
