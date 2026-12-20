@@ -69,6 +69,7 @@ ol.steps .n{width:28px;height:28px;border-radius:50%;background:var(--accent);co
 ol.steps .t{font-weight:600}
 ol.steps .d{color:var(--muted);font-size:.92rem}
 .note{color:var(--warn);font-size:.88rem}
+ul.lam{margin:8px 0 0;padding-left:18px}ul.lam li{margin:3px 0}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 td,th{padding:6px 8px;border-bottom:1px solid var(--grid);text-align:left;font-size:.92rem}
 th{color:var(--muted);font-weight:600}
@@ -303,7 +304,21 @@ function dayStatus(r,d){
   if(r.end==null||d<r.end) return 'fert';
   return d===r.end?'last':'post';
 }
-if(typeof module!=='undefined') module.exports={calcRule,tempRise,interpret,dayStatus,timeCorr,relHistory};
+// Kryteria LAM (str. 34–35): dziecko < 6 mies., brak krwawienia po 56. dniu od porodu, karmienie wyłącznie piersią
+function lamCheck(lam,today,cardStart,days){
+  lam=lam||{}; if(!lam.birth) return {known:false};
+  const P=x=>{const[a,b,c]=x.split('-').map(Number);return Date.UTC(a,b-1,c);}, D=86400000, F=t=>{const d=new Date(t);return d.getUTCDate()+'.'+(d.getUTCMonth()+1)+'.'+d.getUTCFullYear();};
+  const birth=P(lam.birth), now=P(today), b6=new Date(birth); b6.setUTCMonth(b6.getUTCMonth()+6);
+  const six=b6.getTime(), d56=birth+56*D;
+  let bleedDay=null;
+  if(cardStart&&days){ const st=P(cardStart); Object.keys(days).map(Number).sort((a,b)=>a-b).forEach(k=>{ const t=st+(k-1)*D; if(days[k]&&days[k].b&&t>d56&&bleedDay==null) bleedDay=F(t); }); }
+  const c=[
+    {name:'Dziecko ma mniej niż sześć miesięcy',ok:now<six,why:now<six?`Do ${F(six)}.`:`Dziecko skończyło 6 miesięcy ${F(six)}.`},
+    {name:'Po 56 dniach od porodu nie wystąpiło krwawienie',ok:!lam.bleed56&&!bleedDay,why:bleedDay?`Na karcie krwawienie lub plamienie ${bleedDay} (56. dzień po porodzie: ${F(d56)}).`:lam.bleed56?'Zaznaczono krwawienie po 56. dniu.':`56. dzień po porodzie: ${F(d56)}.`},
+    {name:'Dziecko jest karmione wyłącznie piersią',ok:lam.excl===true,why:lam.excl===true?'Potwierdzone.':'Nie potwierdzono.'}];
+  return {known:true,criteria:c,applies:c.every(x=>x.ok),until:F(six),day22:F(birth+21*D),daysSince:Math.floor((now-birth)/D)};
+}
+if(typeof module!=='undefined') module.exports={lamCheck,calcRule,tempRise,interpret,dayStatus,timeCorr,relHistory};
 </script>
 
 <script>
@@ -470,12 +485,26 @@ function editor(){
 const MODES=[['typ','Cykl typowy'],['ppp','Okres poporodowy (do pierwszej miesiączki)'],['pp','Cykl po porodzie (trzy pierwsze)'],['hc','Po odstawieniu antykoncepcji lub usunięciu wkładki (trzy pierwsze cykle)'],['pm','Premenopauza']];
 const INDS=[['all','Wszystkie obserwowane'],['noT','Śluz i szyjka, bez temperatury'],['tOnly','Tylko temperatura']];
 const MODE_DESC={typ:'',
-  ppp:'Od porodu do pierwszej miesiączki. Najpierw ustal podstawowy model niepłodności: 10 kolejnych dni obserwacji śluzu bez współżycia (str. 36); aplikacja to sprawdza. Dni zapisane jako „sucho” albo „stała wydzielina” są niepłodne; każda zmiana zaczyna potencjalną płodność, która bez skoku temperatury kończy się wieczorem 4. dnia po ostatnim dniu zmiany. Aplikacja nie sprawdza kryteriów LAM.',
+  ppp:'Od porodu do pierwszej miesiączki. Najpierw ustal podstawowy model niepłodności: 10 kolejnych dni obserwacji śluzu bez współżycia (str. 36); aplikacja to sprawdza. Dni zapisane jako „sucho” albo „stała wydzielina” są niepłodne; każda zmiana zaczyna potencjalną płodność, która bez skoku temperatury kończy się wieczorem 4. dnia po ostatnim dniu zmiany. Kryteria LAM aplikacja sprawdza w ramce na górze karty.',
   pp:'Trzy pierwsze cykle po porodzie: płodność od 1. dnia cyklu, a w interpretacji temperatury dodaje się jeden dzień nad linią (str. 40). Od czwartego cyklu dwufazowego wracają reguły typowe.',
   hc:'Trzy pierwsze cykle, licząc od pierwszego dwufazowego: płodność od 1. dnia cyklu, a w interpretacji temperatury dodaje się jeden dzień nad linią (str. 46–47). Od czwartego cyklu wracają reguły typowe.',
   pm:'Bez obliczeń. Dni z niezmienionym podstawowym modelem niepłodności są niepłodne. Każda zmiana, a także krwawienie lub plamienie w fazie niższych temperatur, zaczyna potencjalną płodność do wieczora 4. dnia po jej ustąpieniu. Po skoku temperatury: reguły typowe plus jeden dzień (str. 43–44).'};
 const IND_DESC={all:'',noT:'Bez temperatury koniec płodności wyznacza wieczór 4. dnia po szczycie śluzu, a przy obserwacji szyjki także 4. dnia po szczycie szyjki; decyduje późniejszy (str. 32).',
   tOnly:'Sama temperatura: wszystkie temperatury nad linią pokrywającą muszą być o min. 0,2°C wyższe od najwyższej z sześciu poprzedzających; nie muszą pochodzić z kolejnych dni (str. 32, 47).'};
+function lamBox(){
+  const L0=state.lam||{}, r=lamCheck(L0,iso(new Date()),state.cycle.start,state.cycle.days);
+  const crit=r.known?`<ul class="lam">${r.criteria.map(x=>`<li><strong>${x.ok?'Tak':'Nie'}</strong> · ${x.name}. <span class="sub">${x.why}</span></li>`).join('')}</ul>`:'';
+  const head=!r.known?'<b>LAM: podaj datę porodu</b>':r.applies?'<b>LAM: wszystkie trzy kryteria spełnione</b>':'<b>LAM nie ma zastosowania</b>';
+  const txt=!r.known?'Metoda laktacyjnego braku miesiączki (LAM) może być stosowana w pierwszych sześciu miesiącach życia dziecka (str. 34).':
+    r.applies?`Prawdopodobieństwo poczęcia 1–2% (str. 35). LAM nie wymaga obserwacji ani ograniczeń współżycia; aplikacja nadal liczy dni według obserwacji, jeśli je zapisujesz. Kryterium wieku przestaje obowiązywać ${r.until}.`:
+    'Co najmniej jedno kryterium nie jest spełnione. Należy obserwować objawy powracającej płodności według metody i ustalić podstawowy model niepłodności (str. 35).';
+  return `<section class="status ${r.known&&r.applies?'safe':'fert'}" aria-label="Kryteria LAM">${head}${txt}${crit}
+  <div class="row" style="margin-top:8px"><label>Data porodu <input type="date" id="lamBirth" value="${L0.birth||''}"></label></div>
+  <label class="row"><input type="checkbox" id="lamExcl"${L0.excl?' checked':''}> Karmienie wyłącznie piersią</label>
+  <div class="sub">Dziecko ssie pierś i z niej otrzymuje cały pokarm: bez odciąganego pokarmu, bez napojów, bez smoczka; na żądanie, 6–10 razy na dobę, przerwy nie dłuższe niż 4 godziny w dzień i 6 godzin w nocy (str. 33). Odznacz, gdy to się zmieni.</div>
+  <label class="row"><input type="checkbox" id="lamBleed"${L0.bleed56?' checked':''}> Po 56. dniu od porodu wystąpiło krwawienie (także poza tą kartą)</label>
+  ${r.known&&!L0.excl?`<div class="sub">Przy karmieniu sztucznym lub mieszanym jako niepłodne można traktować tylko trzy pierwsze tygodnie po porodzie; obserwacje śluzu i PTC od 22. dnia, czyli od ${r.day22} (str. 35).</div>`:''}</section>`;
+}
 function settings(){
   const c=cur().cycle, m=c.mode||'typ', i=c.ind||'all', ro=view!=null?' disabled':'';
   const opt=(L,v)=>L.map(x=>`<option value="${x[0]}"${x[0]===v?' selected':''}>${x[1]}</option>`).join('');
@@ -557,7 +586,7 @@ function render(keepScroll){
     ${view==null?'<button type="button" class="primary" data-act="new">Nowy cykl</button>':''}</div>
   ${view!=null?`<section class="example"><div><strong>Podgląd zamkniętej karty: cykl nr ${view+1}.</strong><div class="sub">Karta tylko do odczytu, ${state.history[view].len} dni.</div></div><button type="button" class="primary" data-act="viewOff">Wróć do bieżącej karty</button></section>`:''}
   ${state.example?'<section class="example"><div><strong>To jest przykład: cykl Agnieszki z książeczki.</strong><div class="sub">Zmiany w przykładzie nie są zapisywane.</div></div><button type="button" class="primary" data-act="new">Zacznij własną kartę</button></section>':''}
-  ${statusBox(r)}
+  ${view==null&&(state.cycle.mode==='ppp')?lamBox():''}${statusBox(r)}
   <section><h2>Karta obserwacji</h2>${chart(r,N)}<div class="sub" style="margin-top:8px">${view==null?'Dotknij kolumny, aby wybrać dzień. ':''}Różowa linia to linia pokrywająca. Puste kółko to temperatura po korekcie godziny, znak = w wierszu „sucho” to stała wydzielina bez zmian.</div></section>
   ${settings()}${view==null?editor():''}${steps(r)}${stats(r)}
   <footer>Aplikacja liczy według reguł z karty i pokazuje, z której reguły wynika wynik. Nie zastępuje nauczyciela NPR ani lekarza. W razie wątpliwości przy interpretacji rozstrzyga nauczyciel metody.</footer>`;
@@ -608,6 +637,7 @@ function start(hot){
     else if(id==='note'){ day(state.sel).note=e.target.value; save(); }
     else if(id==='baseTime'){ state.cycle.baseTime=e.target.value||undefined; Object.values(state.cycle.days).forEach(applyCorr); render(true); }
     else if(id==='mtime'){ const o=day(state.sel); o.time=e.target.value||undefined; applyCorr(o); render(true); }
+    else if(id==='lamBirth'||id==='lamExcl'||id==='lamBleed'){ const l=state.lam=state.lam||{}; if(id==='lamBirth') l.birth=e.target.value||undefined; else l[id==='lamExcl'?'excl':'bleed56']=e.target.checked||undefined; render(true); }
     else if(id==='pmnKnown'){ state.cycle.pmnKnown=e.target.checked||undefined; render(true); }
     else if(id==='mode'||id==='ind'){ state.cycle[id]=e.target.value; render(true); }
     else if(id==='ovM'||id==='ovC'){ const o=state.cycle.override=state.cycle.override||{}; const v=parseInt(e.target.value)||null; o[id==='ovM'?'mucus':'cerv']=v; render(true); }
