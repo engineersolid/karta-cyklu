@@ -52,7 +52,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .field{display:flex;flex-direction:column;gap:6px;margin-top:12px}
 .field>label,.field>span.l{font-weight:600;font-size:.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-input[type=text],input[type=date],input[type=number],textarea{font:inherit;color:var(--ink);background:var(--paper);border:1.5px solid var(--grid);border-radius:10px;padding:9px 10px;min-width:0}
+input[type=text],input[type=date],input[type=number],input[type=time],select,textarea{font:inherit;color:var(--ink);background:var(--paper);border:1.5px solid var(--grid);border-radius:10px;padding:9px 10px;min-width:0}
 .temp{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .temp input{width:6.5em;font:700 1.3rem var(--display);text-align:center;font-variant-numeric:tabular-nums}
 .temp button{min-width:44px;font-size:1.2rem}
@@ -153,32 +153,55 @@ function calcRule(history){
   return {n,day,why};
 }
 // Skok PTC: 3 temperatury powyżej linii nad 6 poprzedzającymi, trzecia o min. 0,20°C wyżej
-function tempRise(days){
+function tempRise(days,opt){
+  const plus=!!(opt&&opt.plus), strict=!!(opt&&opt.strict);
   const v=Object.keys(days).map(Number).sort((a,b)=>a-b)
     .filter(k=>days[k].t!=null&&!days[k].dist).map(k=>({day:k,t:days[k].t}));
   for(let i=6;i<v.length;i++){
     const six=v.slice(i-6,i), max6=Math.max(...six.map(x=>x.t));
-    if(v[i].t<=max6) continue;
-    const base={cover:max6,lows:six.map(x=>x.day),first:v[i].day};
+    const ok=x=>strict?x.t>=max6+20:x.t>max6; // metoda termiczna ścisła: każda o min. 0,2°C wyższa
+    if(!ok(v[i])) continue;
+    const base={cover:max6,lows:six.map(x=>x.day),first:v[i].day,plus,strict};
     const h2=v[i+1],h3=v[i+2],h4=v[i+3];
     if(!h2) return {...base,status:'pending',highs:[v[i].day],need:'Potrzebne jeszcze dwie temperatury powyżej linii.'};
-    if(h2.t<=max6) continue;
+    if(!ok(h2)) continue;
     if(!h3) return {...base,status:'pending',highs:[v[i].day,h2.day],need:'Potrzebna jeszcze trzecia temperatura powyżej linii.'};
-    if(h3.t<=max6) continue;
-    const highs=[v[i].day,h2.day,h3.day];
-    if(h3.t>=max6+20) return {...base,status:'ok',highs,third:h3.day,exception:false};
-    if(!h4) return {...base,status:'pending',highs,need:'Trzecia temperatura nie jest o 0,2°C wyższa. Czekamy na czwartą powyżej linii.'};
-    if(h4.t>max6) return {...base,status:'ok',highs:[...highs,h4.day],third:h4.day,exception:true};
+    if(!ok(h3)) continue;
+    let highs=[v[i].day,h2.day,h3.day], idx=i+2, exception=false;
+    if(h3.t<max6+20){
+      if(!h4) return {...base,status:'pending',highs,need:'Trzecia temperatura nie jest o 0,2°C wyższa. Czekamy na czwartą powyżej linii.'};
+      if(h4.t<=max6) continue;
+      highs.push(h4.day); idx=i+3; exception=true;
+    }
+    if(plus){ // sytuacje szczególne: reguła typowa plus jeden dzień nad linią
+      const x=v[idx+1];
+      if(!x) return {...base,status:'pending',highs,need:'W tej sytuacji dodaje się jeszcze jeden dzień: czekamy na kolejną temperaturę powyżej linii.'};
+      if(!ok(x)) continue;
+      highs.push(x.day); idx++;
+    }
+    return {...base,status:'ok',highs,third:v[idx].day,exception};
   }
   return {status:'none'};
 }
+// Historia, od której liczy się numer cyklu: po porodzie i po odstawieniu antykoncepcji numeracja zaczyna się od nowa
+function relHistory(history,mode){
+  const h=history.filter(x=>x.mode!=='ppp'), sp=m=>m==='pp'||m==='hc'; let st=0;
+  h.forEach((x,i)=>{ if(sp(x.mode)&&(i===0||h[i-1].mode!==x.mode)) st=i; });
+  if(sp(mode)&&(!h.length||h[h.length-1].mode!==mode)) st=h.length;
+  return h.slice(st);
+}
+const MODE_WHY={pp:'Trzy pierwsze cykle po porodzie: nie wyznacza się niepłodności przedowulacyjnej, faza płodności trwa od pierwszego dnia cyklu (str. 40).',
+  hc:'Trzy pierwsze cykle po odstawieniu antykoncepcji lub usunięciu wkładki: nie wyznacza się niepłodności przedowulacyjnej, faza płodności trwa od pierwszego dnia cyklu (str. 46).',
+  pm:'W premenopauzie nie stosuje się obliczeń; dni niepłodne wyznacza podstawowy model niepłodności (str. 43).',
+  ppp:'W okresie poporodowym nie stosuje się obliczeń; dni niepłodne wyznacza podstawowy model niepłodności (str. 35–37).'};
 function peakCandidates(days,last,isCand){
   const out=[]; for(let d=1;d<=last-3;d++) if(isCand(d)) out.push(d); return out;
 }
-function interpret(history,days,override){
-  override=override||{};
+function interpret(history,days,override,cfg){
+  override=override||{}; cfg=cfg||{};
+  const mode=cfg.mode||'typ', ind=cfg.ind||'all', pmn=mode==='pm'||mode==='ppp', plus=mode!=='typ', hist=relHistory(history,mode);
   const keys=Object.keys(days).map(Number).sort((a,b)=>a-b), last=keys.length?keys[keys.length-1]:0;
-  const calc=calcRule(history);
+  let calc=calcRule(hist); if(MODE_WHY[mode]) calc={n:calc.n,day:null,why:MODE_WHY[mode]};
   let bleedEnd=0; for(let d=1;d<=last;d++){ if(days[d]&&days[d].b) bleedEnd=d; else if(d>bleedEnd+2) break; }
   const firstMucus=keys.find(d=>hasMucus(days[d])&&!isConst(days[d]))||null;
   const constDays=keys.filter(d=>isConst(days[d])).length;
@@ -190,7 +213,7 @@ function interpret(history,days,override){
   let startWhy=calc.day==null?'brak fazy niepłodności przedowulacyjnej':'dzień po dniu z obliczeń';
   if(calc.day!=null&&firstMucus&&firstMucus<=calc.day&&firstMucus===fertileStart) startWhy='śluz pojawił się wcześniej niż dzień z obliczeń';
   else if(calc.day!=null&&firstCerv&&firstCerv<=calc.day&&firstCerv===fertileStart) startWhy='zmiana szyjki wcześniej niż dzień z obliczeń';
-  const rise=tempRise(days);
+  const rise=ind==='noT'?{status:'none'}:tempRise(days,{plus,strict:ind==='tOnly'});
   const mC=peakCandidates(days,last,d=>hasHF(days[d])&&[1,2,3].every(i=>mucusRecorded(days[d+i])&&!hasHF(days[d+i])));
   let runMax=0; const cC=[];
   for(let d=bleedEnd+1;d<=last;d++){
@@ -211,20 +234,54 @@ function interpret(history,days,override){
   let mucusPeakProv=null;
   if(!mucusPeak){ const l=keys.filter(d=>hasHF(days[d])).pop(); if(l&&mucusRecorded(days[l+1])&&!hasHF(days[l+1])) mucusPeakProv=l; }
   const cervPeak=override.cerv||pick(cC,(d,p)=>cervScore(days[d])>=cervScore(days[p]));
-  let end=null, missing=[];
-  if(!t3) missing.push('trzecia temperatura powyżej linii pokrywającej');
-  if(!mucusPeak) missing.push('szczyt śluzu i trzy dni po nim');
-  if(cervObserved&&!cervPeak) missing.push('szczyt szyjki i trzy dni po nim');
-  if(!missing.length) end=Math.max(t3,mucusPeak+3,cervObserved?cervPeak+3:0);
+  let end=null, missing=[]; const k=ind==='noT'?4:3, kTxt=ind==='noT'?'cztery dni':'trzy dni';
+  if(ind!=='noT'&&!t3) missing.push((plus?'dodatkowa (o jeden dzień późniejsza) ':'trzecia ')+'temperatura powyżej linii pokrywającej');
+  if(ind!=='tOnly'){
+    if(!mucusPeak) missing.push('szczyt śluzu i '+kTxt+' po nim');
+    if(cervObserved&&!cervPeak) missing.push('szczyt szyjki i '+kTxt+' po nim');
+  }
+  if(!missing.length) end=ind==='tOnly'?t3:Math.max(t3||0,mucusPeak+k,cervObserved?cervPeak+k:0);
   const gap=(t3&&mucusPeak)?Math.abs(rise.first-mucusPeak):0;
-  return {constDays,gap,calc,last,firstMucus,firstHF,firstCerv,cervObserved,fertileStart,startWhy,rise,mucusPeak,mucusPeakProv,cervPeak,t3,end,missing};
+  // PTC na wyższym poziomie przez 20 dni: podręcznik (str. 30) zaleca test ciążowy
+  let highRun=0;
+  if(rise.status==='ok'){ const tv=keys.filter(d=>d>=rise.first&&days[d].t!=null&&!days[d].dist); if(tv.length&&tv.every(d=>days[d].t>rise.cover)) highRun=tv[tv.length-1]-rise.first+1; }
+  const r={mode,ind,pmn,plus,k,hist,highRun,constDays,gap,calc,last,firstMucus,firstHF,firstCerv,cervObserved,fertileStart,startWhy,rise,mucusPeak,mucusPeakProv,cervPeak,t3,end,missing};
+  if(pmn) pmnStatus(r,days,bleedEnd);
+  return r;
+}
+// Podstawowy model niepłodności (okres poporodowy, premenopauza): każde odchylenie zaczyna potencjalną płodność,
+// która bez skoku PTC kończy się wieczorem 4. dnia po ostatnim dniu odchylenia (str. 36, 43)
+function pmnStatus(r,days){
+  const dry=!r.constDays, st={}, patches=[]; let until=0, run=null;
+  for(let d=1;d<=r.last;d++){
+    const o=days[d], rec=!!(o&&(mucusRecorded(o)||o.b));
+    const dev=!rec||!!o.b||hasHF(o)||(hasMucus(o)&&!isConst(o))||cervScore(o)>0;
+    if(dev){
+      const lf=rec&&!o.b&&!hasHF(o)&&!(cervScore(o)>0);
+      if(!run){ run={s:d,e:d,lf}; patches.push(run); } else { run.e=d; run.lf=false; }
+      // wyjątek: jednodniowa zmiana o cechach mniej płodnego śluzu przy modelu suchym, tylko w premenopauzie (str. 43)
+      run.until=until=d+(run.s===run.e&&run.lf&&dry&&r.mode==='pm'?2:4); st[d]='fert';
+    } else { run=null; st[d]=d<until?'fert':d===until?'last':'pmn'; }
+  }
+  if(r.rise.status!=='none'){ // zmianie towarzyszy wzrost PTC: płodność trwa do końca wyznaczonego regułami typowymi
+    const p=patches.filter(x=>x.s<=r.rise.first+3).pop(), from=p&&p.until>=r.rise.first-1?p.s:r.rise.first;
+    for(let d=from;d<=r.last;d++) st[d]=r.end==null||d<r.end?'fert':d===r.end?'last':'post';
+    r.riseFrom=from;
+  }
+  r.st=st; r.patches=patches; r.until=until; r.fertileStart=null;
 }
 function dayStatus(r,d){
+  if(r.pmn){
+    if(r.st[d]) return r.st[d];
+    if(r.end!=null&&r.rise.status!=='none') return d<r.end?'fert':d===r.end?'last':'post';
+    if(r.rise.status!=='none') return 'fert';
+    return d<r.until?'fert':d===r.until?'last':'unk';
+  }
   if(d<r.fertileStart) return 'pre';
   if(r.end==null||d<r.end) return 'fert';
   return d===r.end?'last':'post';
 }
-if(typeof module!=='undefined') module.exports={calcRule,tempRise,interpret,dayStatus,timeCorr};
+if(typeof module!=='undefined') module.exports={calcRule,tempRise,interpret,dayStatus,timeCorr,relHistory};
 </script>
 
 <script>
@@ -261,7 +318,7 @@ function exampleState(){
 function emptyState(start){return {example:false,history:[],cycle:{start,days:{},override:{}},sel:1};}
 
 let state, view=null; // view: indeks cyklu z historii w podglądzie albo null
-const cur=()=>{ if(view==null) return state; const h=state.history[view]; return {history:state.history.slice(0,view),cycle:{start:h.start,days:h.days,override:h.override||{}}}; };
+const cur=()=>{ if(view==null) return state; const h=state.history[view]; return {history:state.history.slice(0,view),cycle:{start:h.start,days:h.days,override:h.override||{},mode:h.mode,ind:h.ind}}; };
 function save(){ if(state.example) return; try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){} }
 function load(hot){
   try{const s=localStorage.getItem(KEY); if(s) return JSON.parse(s);}catch(e){}
@@ -320,7 +377,7 @@ function chart(r,N){
     }
     if(o.c&&o.c.firm) S+=txt(d,12,o.c.firm);
     const st=dayStatus(r,d);
-    if(d===r.fertileStart) S+=txt(d,13,'P','font-weight="700" fill="var(--fertile)"');
+    if(d===r.fertileStart||(r.patches&&(r.patches.some(x=>x.s===d)||d===r.riseFrom))) S+=txt(d,13,'P','font-weight="700" fill="var(--fertile)"');
     if(st==='last') S+=txt(d,13,'P/X','font-weight="700" font-size="8.5" fill="var(--fertile)"');
     if(o.x) S+=txt(d,14,(o.x.am?'X':'')+'/'+(o.x.pm?'X':''),'font-size="9"');
   }
@@ -387,51 +444,75 @@ function editor(){
   </section>`;
 }
 
+const MODES=[['typ','Cykl typowy'],['ppp','Okres poporodowy (do pierwszej miesiączki)'],['pp','Cykl po porodzie (trzy pierwsze)'],['hc','Po odstawieniu antykoncepcji lub usunięciu wkładki (trzy pierwsze cykle)'],['pm','Premenopauza']];
+const INDS=[['all','Wszystkie obserwowane'],['noT','Śluz i szyjka, bez temperatury'],['tOnly','Tylko temperatura']];
+const MODE_DESC={typ:'',
+  ppp:'Od porodu do pierwszej miesiączki. Najpierw ustal podstawowy model niepłodności: 10 kolejnych dni obserwacji śluzu bez współżycia (str. 36). Dni zapisane jako „sucho” albo „stała wydzielina” są niepłodne; każda zmiana zaczyna potencjalną płodność, która bez skoku temperatury kończy się wieczorem 4. dnia po ostatnim dniu zmiany. Aplikacja nie sprawdza, czy model został ustalony, ani kryteriów LAM.',
+  pp:'Trzy pierwsze cykle po porodzie: płodność od 1. dnia cyklu, a w interpretacji temperatury dodaje się jeden dzień nad linią (str. 40). Od czwartego cyklu dwufazowego wracają reguły typowe.',
+  hc:'Trzy pierwsze cykle, licząc od pierwszego dwufazowego: płodność od 1. dnia cyklu, a w interpretacji temperatury dodaje się jeden dzień nad linią (str. 46–47). Od czwartego cyklu wracają reguły typowe.',
+  pm:'Bez obliczeń. Dni z niezmienionym podstawowym modelem niepłodności są niepłodne. Każda zmiana, a także krwawienie lub plamienie w fazie niższych temperatur, zaczyna potencjalną płodność do wieczora 4. dnia po jej ustąpieniu. Po skoku temperatury: reguły typowe plus jeden dzień (str. 43–44).'};
+const IND_DESC={all:'',noT:'Bez temperatury koniec płodności wyznacza wieczór 4. dnia po szczycie śluzu, a przy obserwacji szyjki także 4. dnia po szczycie szyjki; decyduje późniejszy (str. 32).',
+  tOnly:'Sama temperatura: wszystkie temperatury nad linią pokrywającą muszą być o min. 0,2°C wyższe od najwyższej z sześciu poprzedzających; nie muszą pochodzić z kolejnych dni (str. 32, 47).'};
+function settings(){
+  const c=cur().cycle, m=c.mode||'typ', i=c.ind||'all', ro=view!=null?' disabled':'';
+  const opt=(L,v)=>L.map(x=>`<option value="${x[0]}"${x[0]===v?' selected':''}>${x[1]}</option>`).join('');
+  return `<section aria-label="Rodzaj karty"><h2>Rodzaj karty</h2>
+  <div class="field"><label for="mode">Sytuacja</label><select id="mode"${ro}>${opt(MODES,m)}</select>${MODE_DESC[m]?`<div class="sub">${MODE_DESC[m]}</div>`:''}</div>
+  <div class="field"><label for="ind">Wskaźniki w tym cyklu</label><select id="ind"${ro}>${opt(INDS,i)}</select>${IND_DESC[i]?`<div class="sub">${IND_DESC[i]}</div>`:''}</div></section>`;
+}
 function statusBox(r){
   const t=todayDay(), d=t&&t<=150?t:null;
   if(!d){
-    if(r.end) return `<section class="status safe"><b>Faza płodności kończy się wieczorem ${r.end}. dnia cyklu</b>Początek fazy płodności: dzień ${r.fertileStart}.</section>`;
-    return `<section class="status fert"><b>Koniec fazy płodności jeszcze niewyznaczony</b>Początek fazy płodności: dzień ${r.fertileStart}.</section>`;
+    const st0=r.pmn?`Okresy potencjalnej płodności: ${r.patches.length}.`:`Początek fazy płodności: dzień ${r.fertileStart}.`;
+    if(r.end) return `<section class="status safe"><b>Faza płodności kończy się wieczorem ${r.end}. dnia cyklu</b>${st0}</section>`;
+    return `<section class="status fert"><b>Koniec fazy płodności jeszcze niewyznaczony</b>${st0}</section>`;
   }
+  const preg=r.highRun>=20?`<div class="sub" style="margin-top:6px">Temperatura utrzymuje się na wyższym poziomie od ${r.highRun} dni. Podręcznik (str. 30) zaleca w takiej sytuacji wykonanie testu ciążowego.</div>`:'';
   const st=dayStatus(r,d), head=`Dziś: dzień ${d}. `;
-  if(st==='pre') return `<section class="status safe"><b>${head}Niepłodność przedowulacyjna</b>Trwa do końca dnia ${r.fertileStart-1}, o ile wcześniej nie pojawi się śluz ani zmiana odczucia.</section>`;
+  if(r.pmn&&st==='pmn') return `<section class="status safe"><b>${head}Dzień niepłodny</b>Podstawowy model niepłodności bez zmian. Każda zmiana wydzieliny, odczucia lub szyjki zaczyna potencjalną płodność. Współżycie wieczorem; przy modelu innym niż suchy co drugi dzień.</section>`;
+  if(r.pmn&&st==='unk') return `<section class="status fert"><b>${head}Brak obserwacji</b>Dzień bez zapisu śluzu jest traktowany jak potencjalnie płodny.</section>`;
+  if(r.pmn&&r.rise.status==='none'&&st==='fert') return `<section class="status fert"><b>${head}Potencjalna płodność</b>Bez skoku temperatury kończy się wieczorem dnia ${r.until}, o ile do tego czasu nie pojawi się kolejna zmiana.</section>`;
+  if(r.pmn&&r.rise.status==='none'&&st==='last') return `<section class="status fert"><b>${head}Ostatni dzień potencjalnej płodności</b>Od wieczora wraca niepłodność, jeśli model niepłodności jest bez zmian.</section>`;
+  if(st==='pre') return `<section class="status safe"><b>${head}Niepłodność przedowulacyjna</b>Trwa do końca dnia ${r.fertileStart-1}, o ile wcześniej nie pojawi się śluz ani zmiana odczucia. Współżycie w tej fazie tylko wieczorem (str. 30).</section>`;
   if(st==='last') return `<section class="status fert"><b>${head}Ostatni dzień płodny</b>Od wieczora zaczyna się niepłodność poowulacyjna.</section>`;
-  if(st==='post') return `<section class="status safe"><b>${head}Niepłodność poowulacyjna</b>Trwa od wieczora ${r.end}. dnia cyklu.</section>`;
+  if(st==='post') return `<section class="status safe"><b>${head}Niepłodność poowulacyjna</b>Trwa od wieczora ${r.end}. dnia cyklu.${preg}</section>`;
   return `<section class="status fert"><b>${head}Dzień płodny</b>${r.end?`Faza płodności kończy się wieczorem dnia ${r.end}.`:'Do końca fazy płodności brakuje: '+r.missing.join(', ')+'.'}</section>`;
 }
 
 function steps(r){
-  const h=cur().history, prev=h[h.length-1], ov=cur().cycle.override||{}, old=view!=null?state.history[view]:null;
+  const h=r.hist, prev=h[h.length-1], ov=cur().cycle.override||{}, old=view!=null?state.history[view]:null;
   const li=(n,t,d)=>`<li><span class="n">${n}</span><div><div class="t">${t}</div><div class="d">${d}</div></div></li>`;
   let s='';
-  s+=li(1,`To ${r.calc.n}. obserwowany cykl`,r.calc.n<=3&&r.calc.day==null?'W pierwszych trzech cyklach nie korzystamy z obliczeń.':'Można korzystać z obliczeń.');
+  s+=li(1,`To ${r.calc.n}. obserwowany cykl`,(r.mode!=='typ'?'Rodzaj karty: '+MODES.find(x=>x[0]===r.mode)[1]+'. ':'')+(MODE_WHY[r.mode]?'':r.calc.n<=3&&r.calc.day==null?'W pierwszych trzech cyklach nie korzystamy z obliczeń.':'Można korzystać z obliczeń.'));
   s+=li(2,prev?(prev.rise?'Poprzedni cykl był dwufazowy':'Poprzedni cykl był jednofazowy'):'Brak poprzedniego cyklu',prev?(prev.rise?'Był wzrost PTC.':'Nie było wzrostu PTC, więc nie wyznaczamy niepłodności przedowulacyjnej.'):'Dodaj wcześniejsze cykle w historii, jeśli były obserwowane.');
   s+=li(3,r.calc.day!=null?`Ostatni dzień niepłodności przedowulacyjnej wg obliczeń: ${r.calc.day}`:'Brak dnia z obliczeń',r.calc.why);
-  s+=li(4,`Faza płodności zaczyna się w dniu ${r.fertileStart}`,`Powód: ${r.startWhy}.${r.firstMucus?` Pierwszy śluz: dzień ${r.firstMucus}.`:''}${r.constDays?` Dni ze stałą wydzieliną bez zmian (${r.constDays}) nie są liczone jako początek płodności.`:''}`);
+  if(r.pmn) s+=li(4,r.patches.length?`Okresy potencjalnej płodności: ${r.patches.length}`:'Brak odchyleń od modelu niepłodności',(r.patches.length?'Zmiany w dniach: '+r.patches.map(x=>(x.s===x.e?x.s:x.s+'–'+x.e)+' (płodność do wieczora dnia '+x.until+')').join(', ')+'. ':'')+'Dzień bez zapisu śluzu liczy się jak zmiana. Jeśli zmianie towarzyszy skok temperatury, koniec płodności wyznaczają punkty 6–8.');
+  else s+=li(4,`Faza płodności zaczyna się w dniu ${r.fertileStart}`,`Powód: ${r.startWhy}.${r.firstMucus?` Pierwszy śluz: dzień ${r.firstMucus}.`:''}${r.constDays?` Dni ze stałą wydzieliną bez zmian (${r.constDays}) nie są liczone jako początek płodności.`:''}`);
   const cd=cur().cycle.days, dist=Object.keys(cd).filter(k=>cd[k].dist);
   s+=li(5,'Obserwacje i pomiary',dist.length?`Zakłócone pomiary PTC (pominięte): dzień ${dist.join(', ')}.`:'Brak zakłóconych pomiarów.');
-  s+=li(6,r.mucusPeak?`Szczyt śluzu: dzień ${r.mucusPeak}, trzeci dzień po szczycie: ${r.mucusPeak+3}`:r.mucusPeakProv?`Szczyt śluzu wstępnie: dzień ${r.mucusPeakProv}`:'Szczyt śluzu jeszcze niewyznaczony',
+  s+=li(6,r.ind==='tOnly'?'Śluz i szyjka nie są brane pod uwagę':r.mucusPeak?`Szczyt śluzu: dzień ${r.mucusPeak}, ${r.k===4?'czwarty':'trzeci'} dzień po szczycie: ${r.mucusPeak+r.k}`:r.mucusPeakProv?`Szczyt śluzu wstępnie: dzień ${r.mucusPeakProv}`:'Szczyt śluzu jeszcze niewyznaczony',
     (r.mucusPeak?'Ostatni dzień ze śluzem o cechach wysoce płodnych. ':r.mucusPeakProv?`Potwierdzi się, gdy dni ${r.mucusPeakProv+1}–${r.mucusPeakProv+3} będą zapisane bez cech śluzu wysoce płodnego. `:'Szczyt ustala się następnego dnia, gdy śluz traci cechy wysoce płodne albo zanika. ')+
-    (r.cervObserved?(r.cervPeak?`Szczyt szyjki: dzień ${r.cervPeak}, trzeci dzień po: ${r.cervPeak+3}.`:'Szczyt szyjki jeszcze niewyznaczony.'):'Szyjka nie jest obserwowana.')+
+    (r.cervObserved?(r.cervPeak?`Szczyt szyjki: dzień ${r.cervPeak}, ${r.k===4?'czwarty':'trzeci'} dzień po: ${r.cervPeak+r.k}.`:'Szczyt szyjki jeszcze niewyznaczony.'):'Szyjka nie jest obserwowana.')+
     (old?(ov.mucus||ov.cerv?' Szczyt wpisany ręcznie.':''):`<div class="row" style="margin-top:6px"><label class="sub" for="ovM">Własny szczyt śluzu</label><input type="number" id="ovM" min="1" max="150" style="width:5em" value="${ov.mucus||''}"><label class="sub" for="ovC">Własny szczyt szyjki</label><input type="number" id="ovC" min="1" max="150" style="width:5em" value="${ov.cerv||''}"></div>`));
   let t;
-  if(r.rise.status==='ok') t=li(7,`Trzecia temperatura powyżej linii: dzień ${r.t3}`,`Linia pokrywająca nad temperaturą ${fmtT(r.rise.cover)}°C (najwyższa z sześciu w dniach ${r.rise.lows[0]}–${r.rise.lows[5]}).`+(r.rise.exception?'<div class="note">Trzecia temperatura nie była o 0,2°C wyższa od najwyższej z sześciu, więc zgodnie z regułą policzono czwartą, która musi być tylko powyżej linii.</div>':' Warunek 0,2°C spełniony.'));
+  if(r.ind==='noT') t=li(7,'Temperatura nie jest brana pod uwagę','Karta prowadzona bez pomiaru PTC.');
+  else if(r.rise.status==='ok') t=li(7,`${r.rise.highs.length}. temperatura powyżej linii: dzień ${r.t3}`,`Linia pokrywająca nad temperaturą ${fmtT(r.rise.cover)}°C (najwyższa z sześciu w dniach ${r.rise.lows[0]}–${r.rise.lows[5]}).`+(r.rise.exception?'<div class="note">Trzecia temperatura nie była o 0,2°C wyższa od najwyższej z sześciu, więc zgodnie z regułą policzono czwartą, która musi być tylko powyżej linii.</div>':' Warunek 0,2°C spełniony.')+(r.rise.plus?' W tej sytuacji doliczono jeden dzień nad linią.':'')+(r.rise.strict?' Wszystkie temperatury nad linią są o min. 0,2°C wyższe.':''));
   else if(r.rise.status==='pending') t=li(7,'Skok PTC w toku',`Pierwsza wyższa temperatura: dzień ${r.rise.first}. ${r.rise.need}`);
-  else t=li(7,'Skoku PTC jeszcze nie widać','Potrzeba sześciu niezakłóconych temperatur niższych i trzech kolejnych powyżej linii.');
+  else t=li(7,'Skoku PTC jeszcze nie widać','Potrzeba sześciu niezakłóconych temperatur niższych i trzech kolejnych powyżej linii.'+(r.plus?' W tej sytuacji dolicza się jeszcze jeden dzień.':''));
   s+=t;
   s+=li(8,r.end?`Koniec fazy płodności: wieczór dnia ${r.end}`:'Koniec fazy płodności niewyznaczony',r.end?'Najpóźniejszy z dni z punktów 6 i 7. Wieczorem tego dnia zaczyna się niepłodność poowulacyjna.'+(r.gap>3?`<div class="note">Szczyt śluzu i skok PTC dzieli ${r.gap} dni. W cyklu typowym rozbieżność nie przekracza 3 dni; taki cykl warto omówić z nauczycielem metody, a gdy się powtarza, z lekarzem.</div>`:''):'Brakuje: '+r.missing.join(', ')+'.');
-  s+=li(9,'Statystyka cyklu',old?`Długość cyklu: ${old.len} dni. Faza lutealna: ${old.luteal?old.luteal+' dni':'nie wyznaczono'}.`:'Uzupełni się w tabeli poniżej. Długość cyklu i fazy lutealnej pojawi się po rozpoczęciu nowego cyklu.');
+  s+=li(9,'Statystyka cyklu',old?`Długość cyklu: ${old.len} dni. Faza lutealna: ${old.luteal?old.luteal+' dni':'nie wyznaczono'}.${old.luteal&&old.luteal<10?'<div class="note">Faza lutealna krótsza niż 10 dni (str. 22: prawidłowa trwa 12–16 dni, co najmniej 10). Jeśli się powtarza, warto pokazać karty lekarzowi.</div>':''}`:'Uzupełni się w tabeli poniżej. Długość cyklu i fazy lutealnej pojawi się po rozpoczęciu nowego cyklu.');
   return `<section><h2>Interpretacja krok po kroku</h2><ol class="steps">${s}</ol></section>`;
 }
 
 function stats(r){
-  const hc=cur().history, h=state.history, lens=hc.map(x=>x.len).slice(-12), v=x=>x==null?'–':x, old=view!=null?h[view]:null;
+  const hc=r.hist, h=state.history, lens=hc.map(x=>x.len).slice(-12), v=x=>x==null?'–':x, old=view!=null?h[view]:null;
   const rows=[['Cykl nr',r.calc.n],['Najdłuższy z ostatnich '+lens.length+' cykli',lens.length?Math.max(...lens):null],['Najkrótszy z ostatnich '+lens.length+' cykli',lens.length?Math.min(...lens):null],
     ['Wzrost temperatury w poprzednim cyklu',hc.length?(hc[hc.length-1].rise?'tak':'nie'):null],['Dzień z obliczeń (najkrótszy minus 21/20)',r.calc.day],
     ['Dzień wystąpienia pierwszego śluzu',r.firstMucus],['Pierwszy dzień śluzu wysoce płodnego',r.firstHF],['Dzień szczytu objawu śluzu',r.mucusPeak],['Dzień szczytu objawu śluzu +3',r.mucusPeak?r.mucusPeak+3:null],
-    ['Dzień szczytu objawu szyjki',r.cervPeak],['Dzień szczytu objawu szyjki +3',r.cervPeak?r.cervPeak+3:null],['Trzeci dzień temperatury powyżej linii',r.t3]];
+    ['Dzień szczytu objawu szyjki',r.cervPeak],['Dzień szczytu objawu szyjki +3',r.cervPeak?r.cervPeak+3:null],[(r.plus?'Czwarty':'Trzeci')+' dzień temperatury powyżej linii',r.t3]];
   if(old) rows.push(['Długość fazy lutealnej',old.luteal],['Długość cyklu',old.len]);
-  const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th><th>Karta</th></tr>${h.map((x,i)=>`<tr${i===view?' style="background:var(--safe-bg)"':''}><td>${i+1}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.obs===false?'tylko długość':x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td><td>${x.days?(i===view?'otwarta':`<button type="button" data-act="view:${i}" aria-label="Pokaż kartę cyklu ${i+1}">Pokaż</button>`):'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
+  const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th><th>Karta</th></tr>${h.map((x,i)=>`<tr${i===view?' style="background:var(--safe-bg)"':''}><td>${i+1}${x.mode&&x.mode!=='typ'?' <span class="sub">'+({ppp:'okres poporodowy',pp:'po porodzie',hc:'po antykoncepcji',pm:'premenopauza'})[x.mode]+'</span>':''}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.obs===false?'tylko długość':x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td><td>${x.days?(i===view?'otwarta':`<button type="button" data-act="view:${i}" aria-label="Pokaż kartę cyklu ${i+1}">Pokaż</button>`):'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
   return `<section><h2>Statystyka cyklu</h2><table>${rows.map(x=>`<tr><td>${x[0]}</td><td class="num">${v(x[1])}</td></tr>`).join('')}</table></section>
   <section><h2>Historia cykli</h2>${hist}<div class="row" style="margin-top:12px"><button type="button" data-act="addHist">Dodaj wcześniejszy cykl</button>${h.length&&!state.example?'<button type="button" data-act="delHist">Usuń ostatni</button>':''}<button type="button" data-act="backup">Kopia danych</button></div></section>`;
 }
@@ -439,7 +520,7 @@ function stats(r){
 let R;
 function render(keepScroll){
   const sc=$('scroll'), left=sc?sc.scrollLeft:null;
-  const c=cur(), r=interpret(c.history,c.cycle.days,c.cycle.override);
+  const c=cur(), r=interpret(c.history,c.cycle.days,c.cycle.override,{mode:c.cycle.mode,ind:c.cycle.ind});
   if(view==null) R=r;
   const N=nDays(r); if(view==null&&state.sel>N) state.sel=N;
   $('app').innerHTML=`<div class="top"><div><h1>Karta cyklu</h1><div class="sub">Metoda objawowo-termiczna podwójnego sprawdzenia · początek cyklu ${dateOf(1).toLocaleDateString('pl-PL')}</div></div>
@@ -448,7 +529,7 @@ function render(keepScroll){
   ${state.example?'<section class="example"><div><strong>To jest przykład: cykl Agnieszki z książeczki.</strong><div class="sub">Zmiany w przykładzie nie są zapisywane.</div></div><button type="button" class="primary" data-act="new">Zacznij własną kartę</button></section>':''}
   ${statusBox(r)}
   <section><h2>Karta obserwacji</h2>${chart(r,N)}<div class="sub" style="margin-top:8px">${view==null?'Dotknij kolumny, aby wybrać dzień. ':''}Różowa linia to linia pokrywająca. Puste kółko to temperatura po korekcie godziny, znak = w wierszu „sucho” to stała wydzielina bez zmian.</div></section>
-  ${view==null?editor():''}${steps(r)}${stats(r)}
+  ${settings()}${view==null?editor():''}${steps(r)}${stats(r)}
   <footer>Aplikacja liczy według reguł z karty i pokazuje, z której reguły wynika wynik. Nie zastępuje nauczyciela NPR ani lekarza. W razie wątpliwości przy interpretacji rozstrzyga nauczyciel metody.</footer>`;
   const s2=$('scroll');
   if(keepScroll&&left!=null) s2.scrollLeft=left; else s2.scrollLeft=view!=null?0:Math.max(0,(state.sel-1)*22-s2.clientWidth/2);
@@ -497,6 +578,7 @@ function start(hot){
     else if(id==='note'){ day(state.sel).note=e.target.value; save(); }
     else if(id==='baseTime'){ state.cycle.baseTime=e.target.value||undefined; Object.values(state.cycle.days).forEach(applyCorr); render(true); }
     else if(id==='mtime'){ const o=day(state.sel); o.time=e.target.value||undefined; applyCorr(o); render(true); }
+    else if(id==='mode'||id==='ind'){ state.cycle[id]=e.target.value; render(true); }
     else if(id==='ovM'||id==='ovC'){ const o=state.cycle.override=state.cycle.override||{}; const v=parseInt(e.target.value)||null; o[id==='ovM'?'mucus':'cerv']=v; render(true); }
   });
   $('formNew').addEventListener('submit',e=>{
@@ -507,8 +589,11 @@ function start(hot){
       const len=dayDiff(state.cycle.start,s);
       if(len<10){ e.preventDefault(); $('newStart').setCustomValidity('Data musi być co najmniej 10 dni po początku bieżącego cyklu.'); $('newStart').reportValidity(); return; }
       const first=R.rise.status==='ok'?R.rise.first:null;
-      state.history.push({len,rise:R.rise.status==='ok',start:state.cycle.start,luteal:first?len-first+1:null,days:state.cycle.days,override:state.cycle.override});
-      state.cycle={start:s,days:{},override:{}};
+      state.history.push({len,rise:R.rise.status==='ok',start:state.cycle.start,luteal:first?len-first+1:null,days:state.cycle.days,override:state.cycle.override,mode:state.cycle.mode,ind:state.cycle.ind});
+      // rodzaj karty przechodzi na kolejny cykl; po trzech cyklach dwufazowych w trybie szczególnym wraca cykl typowy
+      const pm=state.cycle.mode||'typ';
+      const nm=pm==='ppp'?'pp':pm==='pm'?'pm':pm==='typ'?'typ':relHistory(state.history,pm).filter(x=>x.mode===pm&&x.rise).length>=3?'typ':pm;
+      state.cycle={start:s,days:{},override:{},mode:nm,baseTime:state.cycle.baseTime};
     }
     state.sel=Math.max(1,todayDay()||1); render();
   });
