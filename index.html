@@ -339,14 +339,14 @@ function chart(r,N){
   const tMax=Math.max(3730,...ts.map(t=>Math.ceil(t/5)*5)), tMin=Math.min(3600,...ts.map(t=>Math.floor(t/5)*5));
   const rowsT=(tMax-tMin)/5+1, top=18, hT=rowsT*RH;
   const y=t=>top+(tMax-t)/5*RH+RH/2, x=d=>(d-1)*W+W/2;
-  const rows=[['day','DZIEŃ CYKLU'],['b','KRWAWIENIE'],['ps','SZCZYT ŚLUZU'],['wet','MOKRO/ŚLISKO'],['stretch','ROZCIĄGLIWY'],['clear','PRZEJRZYSTY'],['moist','WILGOTNO'],['sticky','LEPKI, GĘSTY'],['cloudy','MĘTNY'],['dry','SUCHO'],['pc','SZCZYT SZYJKI'],['c','SZYJKA'],['firm','TWARDOŚĆ'],['f','DNI PŁODNE'],['x','WSPÓŁŻYCIE']];
+  const rows=[['day','DZIEŃ CYKLU'],['b','KRWAWIENIE'],['ps','SZCZYT ŚLUZU'],['wet','MOKRO/ŚLISKO'],['stretch','ROZCIĄGLIWY'],['clear','PRZEJRZYSTY'],['moist','WILGOTNO'],['sticky','LEPKI, GĘSTY'],['cloudy','MĘTNY'],['dry','SUCHO'],['pc','SZCZYT SZYJKI'],['c','SZYJKA'],['firm','TWARDOŚĆ'],['pain','BÓL OWULAC.'],['breast','NAPIĘCIE PIERSI'],['hot','UDERZ. GORĄCA'],['f','DNI PŁODNE'],['x','WSPÓŁŻYCIE']];
   const RB=18, H=top+hT+rows.length*RB, ry=i=>top+hT+i*RB;
   let L=`<svg width="${LW}" height="${H}" role="img" aria-label="Opisy wierszy karty">`, S=`<svg width="${N*W}" height="${H}" id="chartSvg" role="img" aria-label="Karta obserwacji cyklu">`;
   // tło: zaznaczony dzień, dni płodne
   for(let d=1;d<=N;d++){
     const st=dayStatus(r,d);
-    if(st==='fert'||st==='last') S+=`<rect x="${(d-1)*W}" y="${ry(13)}" width="${W}" height="${RB}" fill="var(--fertile-bg)"/>`;
-    else S+=`<rect x="${(d-1)*W}" y="${ry(13)}" width="${W}" height="${RB}" fill="var(--safe-bg)"/>`;
+    if(st==='fert'||st==='last') S+=`<rect x="${(d-1)*W}" y="${ry(16)}" width="${W}" height="${RB}" fill="var(--fertile-bg)"/>`;
+    else S+=`<rect x="${(d-1)*W}" y="${ry(16)}" width="${W}" height="${RB}" fill="var(--safe-bg)"/>`;
   }
   if(view==null) S+=`<rect x="${(state.sel-1)*W}" y="0" width="${W}" height="${H}" fill="var(--accent)" opacity=".14"/>`;
   for(let i=0;i<rowsT;i++){
@@ -377,9 +377,10 @@ function chart(r,N){
     }
     if(o.c&&o.c.firm) S+=txt(d,12,o.c.firm);
     const st=dayStatus(r,d);
-    if(d===r.fertileStart||(r.patches&&(r.patches.some(x=>x.s===d)||d===r.riseFrom))) S+=txt(d,13,'P','font-weight="700" fill="var(--fertile)"');
-    if(st==='last') S+=txt(d,13,'P/X','font-weight="700" font-size="8.5" fill="var(--fertile)"');
-    if(o.x) S+=txt(d,14,(o.x.am?'X':'')+'/'+(o.x.pm?'X':''),'font-size="9"');
+    if(d===r.fertileStart||(r.patches&&(r.patches.some(x=>x.s===d)||d===r.riseFrom))) S+=txt(d,16,'P','font-weight="700" fill="var(--fertile)"');
+    if(st==='last') S+=txt(d,16,'P/X','font-weight="700" font-size="8.5" fill="var(--fertile)"');
+    ['pain','breast','hot'].forEach((k,j)=>{ if(o[k]) S+=txt(d,13+j,'V','font-weight="700"'); });
+    if(o.x) S+=txt(d,17,(o.x.am?'X':'')+'/'+(o.x.pm?'X':''),'font-size="9"');
   }
   // linia pokrywająca i wykres
   if(r.rise.status!=='none'){
@@ -439,7 +440,7 @@ function editor(){
   <div class="field"><span class="l">Szyjka: pozycja</span><div class="chips">${chip('Nisko',c.pos===0,'c:pos:0')}${chip('Pośrednio',c.pos===1,'c:pos:1')}${chip('Wysoko',c.pos===2,'c:pos:2')}</div></div>
   <div class="field"><span class="l">Szyjka: rozwarcie</span><div class="chips">${chip('Zamknięta',c.open===0,'c:open:0')}${chip('Uchylona',c.open===1,'c:open:1')}${chip('Otwarta',c.open===2,'c:open:2')}</div></div>
   <div class="field"><span class="l">Szyjka: twardość</span><div class="chips">${chip('Twarda (T)',c.firm==='T','c:firm:T')}${chip('Miękka (M)',c.firm==='M','c:firm:M')}</div></div>
-  <div class="field"><span class="l">Objawy dodatkowe</span><div class="chips">${chip('Ból owulacyjny',o.pain,'pain')}${chip('Napięcie w piersiach',o.breast,'breast')}</div></div>
+  <div class="field"><span class="l">Objawy dodatkowe</span><div class="chips">${chip('Ból owulacyjny',o.pain,'pain')}${chip('Napięcie w piersiach',o.breast,'breast')}${chip('Uderzenia gorąca',o.hot,'hot')}</div></div>
   <div class="field"><span class="l">Współżycie</span><div class="chips">${chip('Rano',x.am,'x:am')}${chip('Wieczór',x.pm,'x:pm')}</div></div>
   </section>`;
 }
@@ -460,6 +461,10 @@ function settings(){
   <div class="field"><label for="mode">Sytuacja</label><select id="mode"${ro}>${opt(MODES,m)}</select>${MODE_DESC[m]?`<div class="sub">${MODE_DESC[m]}</div>`:''}</div>
   <div class="field"><label for="ind">Wskaźniki w tym cyklu</label><select id="ind"${ro}>${opt(INDS,i)}</select>${IND_DESC[i]?`<div class="sub">${IND_DESC[i]}</div>`:''}</div></section>`;
 }
+function dueDate(r){
+  const p=r.mucusPeak; if(!p||r.highRun<20) return null;
+  const d=dateOf(p); d.setDate(d.getDate()-7); d.setMonth(d.getMonth()-3); d.setFullYear(d.getFullYear()+1); return d;
+}
 function statusBox(r){
   const t=todayDay(), d=t&&t<=150?t:null;
   if(!d){
@@ -467,7 +472,7 @@ function statusBox(r){
     if(r.end) return `<section class="status safe"><b>Faza płodności kończy się wieczorem ${r.end}. dnia cyklu</b>${st0}</section>`;
     return `<section class="status fert"><b>Koniec fazy płodności jeszcze niewyznaczony</b>${st0}</section>`;
   }
-  const preg=r.highRun>=20?`<div class="sub" style="margin-top:6px">Temperatura utrzymuje się na wyższym poziomie od ${r.highRun} dni. Podręcznik (str. 30) zaleca w takiej sytuacji wykonanie testu ciążowego.</div>`:'';
+  const preg=r.highRun>=20?`<div class="sub" style="margin-top:6px">Temperatura utrzymuje się na wyższym poziomie od ${r.highRun} dni. Podręcznik (str. 30) zaleca w takiej sytuacji wykonanie testu ciążowego.${dueDate(r)?` Jeśli doszło do poczęcia, przewidywany termin porodu: ${dueDate(r).toLocaleDateString('pl-PL')}.`:''}</div>`:'';
   const st=dayStatus(r,d), head=`Dziś: dzień ${d}. `;
   if(r.pmn&&st==='pmn') return `<section class="status safe"><b>${head}Dzień niepłodny</b>Podstawowy model niepłodności bez zmian. Każda zmiana wydzieliny, odczucia lub szyjki zaczyna potencjalną płodność. Współżycie wieczorem; przy modelu innym niż suchy co drugi dzień.</section>`;
   if(r.pmn&&st==='unk') return `<section class="status fert"><b>${head}Brak obserwacji</b>Dzień bez zapisu śluzu jest traktowany jak potencjalnie płodny.</section>`;
@@ -511,6 +516,7 @@ function stats(r){
     ['Wzrost temperatury w poprzednim cyklu',hc.length?(hc[hc.length-1].rise?'tak':'nie'):null],['Dzień z obliczeń (najkrótszy minus 21/20)',r.calc.day],
     ['Dzień wystąpienia pierwszego śluzu',r.firstMucus],['Pierwszy dzień śluzu wysoce płodnego',r.firstHF],['Dzień szczytu objawu śluzu',r.mucusPeak],['Dzień szczytu objawu śluzu +3',r.mucusPeak?r.mucusPeak+3:null],
     ['Dzień szczytu objawu szyjki',r.cervPeak],['Dzień szczytu objawu szyjki +3',r.cervPeak?r.cervPeak+3:null],[(r.plus?'Czwarty':'Trzeci')+' dzień temperatury powyżej linii',r.t3]];
+  if(dueDate(r)) rows.push(['Przewidywany termin porodu (szczyt śluzu − 7 dni − 3 mies. + 1 rok)',dueDate(r).toLocaleDateString('pl-PL')]);
   if(old) rows.push(['Długość fazy lutealnej',old.luteal],['Długość cyklu',old.len]);
   const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th><th>Karta</th></tr>${h.map((x,i)=>`<tr${i===view?' style="background:var(--safe-bg)"':''}><td>${i+1}${x.mode&&x.mode!=='typ'?' <span class="sub">'+({ppp:'okres poporodowy',pp:'po porodzie',hc:'po antykoncepcji',pm:'premenopauza'})[x.mode]+'</span>':''}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.obs===false?'tylko długość':x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td><td>${x.days?(i===view?'otwarta':`<button type="button" data-act="view:${i}" aria-label="Pokaż kartę cyklu ${i+1}">Pokaż</button>`):'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
   return `<section><h2>Statystyka cyklu</h2><table>${rows.map(x=>`<tr><td>${x[0]}</td><td class="num">${v(x[1])}</td></tr>`).join('')}</table></section>
@@ -557,7 +563,7 @@ function act(a){
   else if(p[0]==='m'){ o.m=o.m||{}; const k=p[1]; o.m[k]=!o.m[k]; if(o.m[k]){ if(k==='dry') o.m={dry:true}; else { o.m.dry=false; if(k==='const') HF.forEach(h=>o.m[h]=false); else if(HF.includes(k)) o.m.const=false; } } }
   else if(p[0]==='c'){ o.c=o.c||{}; const v=p[1]==='firm'?p[2]:+p[2]; o.c[p[1]]=o.c[p[1]]===v?undefined:v; if(o.c[p[1]]===undefined) delete o.c[p[1]]; }
   else if(p[0]==='x'){ o.x=o.x||{}; o.x[p[1]]=!o.x[p[1]]; }
-  else if(['atyp','pain','breast'].includes(a)) o[a]=!o[a];
+  else if(['atyp','pain','breast','hot'].includes(a)) o[a]=!o[a];
   else if(a==='new'){ $('newStart').value=iso(new Date()); $('dlgNew').showModal(); return; }
   else if(a==='addHist'){ $('dlgHist').showModal(); return; }
   else if(a==='backup'){ $('backupText').value=JSON.stringify(state); $('backupMsg').textContent=''; $('dlgBackup').showModal(); return; }

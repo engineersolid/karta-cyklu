@@ -1,5 +1,5 @@
 // Tryb offline: najpierw sieć (świeża wersja), przy braku sieci kopia z pamięci podręcznej.
-const CACHE = 'karta-cyklu-v6';
+const CACHE = 'karta-cyklu-v7';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
