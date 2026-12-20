@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Karta cyklu</title>
+<meta name="claude:search" content="Elektroniczna karta obserwacji cyklu dla metody objawowo-termicznej podwójnego sprawdzenia. Wpisuje się codziennie temperaturę, śluz i szyjkę, a strona rysuje wykres, linię pokrywającą i krok po kroku wylicza dni płodne. Układ wzorowany na papierowej karcie z siatką, widok na telefon.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1f6f78">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-512.png">
+<meta name="apple-mobile-web-app-title" content="Karta cyklu">
+<style>
+:root{
+  /* układ: jedna kolumna na telefon; u góry wynik, potem karta-wykres, wpis dnia, interpretacja, historia */
+  --paper:#f6f5f1; --card:#ffffff; --ink:#1d2b33; --muted:#5d6b73; --grid:#d5d9d6;
+  --accent:#1f6f78; --fertile:#b8336a; --fertile-bg:#f6dbe6; --safe:#2e7d4f; --safe-bg:#dcefe3;
+  --warn:#9a6200; --warn-bg:#fbeccb; --line:#1d2b33;
+  --display:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#12191d; --card:#1b252b; --ink:#e7ecee; --muted:#9aa8af; --grid:#34424a;
+  --accent:#6cc3cc; --fertile:#ef86ae; --fertile-bg:#4a2334; --safe:#7fcf9d; --safe-bg:#1f3d2c;
+  --warn:#f0c268; --warn-bg:#44351a; --line:#e7ecee; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --paper:#12191d; --card:#1b252b; --ink:#e7ecee; --muted:#9aa8af; --grid:#34424a;
+  --accent:#6cc3cc; --fertile:#ef86ae; --fertile-bg:#4a2334; --safe:#7fcf9d; --safe-bg:#1f3d2c;
+  --warn:#f0c268; --warn-bg:#44351a; --line:#e7ecee; color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:16px/1.45 var(--body);
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{max-width:760px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+h1{font:700 1.5rem/1.2 var(--display);margin:0}
+h2{font:700 1.1rem/1.2 var(--display);margin:0 0 10px;text-wrap:balance}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.sub{color:var(--muted);font-size:.9rem}
+section{background:var(--card);border-radius:14px;padding:14px;border:1px solid var(--grid)}
+.status{border-left:6px solid var(--muted)}
+.status.fert{border-left-color:var(--fertile);background:var(--fertile-bg)}
+.status.safe{border-left-color:var(--safe);background:var(--safe-bg)}
+.status.warn{border-left-color:var(--warn);background:var(--warn-bg)}
+.status b{font:700 1.15rem var(--display);display:block}
+.example{background:var(--warn-bg);border-color:var(--warn);display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+button{font:600 .95rem var(--body);color:var(--ink);background:var(--card);border:1.5px solid var(--grid);border-radius:10px;padding:9px 12px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--card)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--card)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.field{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.field>label,.field>span.l{font-weight:600;font-size:.85rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+input[type=text],input[type=date],input[type=number],textarea{font:inherit;color:var(--ink);background:var(--paper);border:1.5px solid var(--grid);border-radius:10px;padding:9px 10px;min-width:0}
+.temp{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.temp input{width:6.5em;font:700 1.3rem var(--display);text-align:center;font-variant-numeric:tabular-nums}
+.temp button{min-width:44px;font-size:1.2rem}
+.daynav{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.daynav strong{font:700 1.1rem var(--display)}
+.chartwrap{display:flex;border:1px solid var(--grid);border-radius:8px;overflow:hidden;background:var(--card)}
+.chartscroll{overflow-x:auto;flex:1;min-width:0}
+svg{display:block}
+svg text{font:10px var(--body);fill:var(--ink)}
+svg .lab{font-size:9.5px;fill:var(--muted)}
+ol.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
+ol.steps li{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start}
+ol.steps .n{width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--card);font:700 .9rem var(--display);display:grid;place-items:center}
+ol.steps .t{font-weight:600}
+ol.steps .d{color:var(--muted);font-size:.92rem}
+.note{color:var(--warn);font-size:.88rem}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:6px 8px;border-bottom:1px solid var(--grid);text-align:left;font-size:.92rem}
+th{color:var(--muted);font-weight:600}
+td.num{text-align:right;font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+dialog{border:1px solid var(--grid);border-radius:14px;background:var(--card);color:var(--ink);padding:16px;max-width:min(92vw,440px);width:100%}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog form{display:flex;flex-direction:column;gap:12px}
+textarea{width:100%;min-height:120px;font:12px ui-monospace,monospace}
+.tablescroll{overflow-x:auto}
+footer{color:var(--muted);font-size:.85rem;max-width:65ch}
+@media (prefers-reduced-motion:no-preference){.chartscroll{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+
+<dialog id="dlgNew"><form method="dialog" id="formNew">
+  <h2>Nowy cykl</h2>
+  <div class="sub">Podaj pierwszy dzień miesiączki. Bieżąca karta trafi do historii, a jej długość policzy się sama.</div>
+  <input type="date" id="newStart" required>
+  <div class="row"><button class="primary" value="ok">Rozpocznij cykl</button><button value="cancel" formnovalidate>Anuluj</button></div>
+</form></dialog>
+
+<dialog id="dlgHist"><form method="dialog" id="formHist">
+  <h2>Dodaj wcześniejszy cykl</h2>
+  <div class="sub">Cykle z papierowych kart. Dodawaj od najstarszego do najnowszego.</div>
+  <label class="field">Długość cyklu w dniach<input type="number" id="histLen" min="15" max="90" required></label>
+  <label class="row"><input type="checkbox" id="histRise" checked> Był wzrost temperatury (cykl dwufazowy)</label>
+  <div class="row"><button class="primary" value="ok">Dodaj</button><button value="cancel" formnovalidate>Anuluj</button></div>
+</form></dialog>
+
+<dialog id="dlgBackup"><form method="dialog">
+  <h2>Kopia danych</h2>
+  <div class="sub">Dane są tylko w tej przeglądarce. Skopiuj tekst i zachowaj go w Notatkach. Aby odtworzyć dane, wklej tekst i wybierz Wczytaj.</div>
+  <textarea id="backupText" aria-label="Kopia danych"></textarea>
+  <div class="row"><button type="button" id="btnCopy">Kopiuj</button><button type="button" id="btnLoad">Wczytaj</button><button value="cancel">Zamknij</button></div>
+  <div class="sub" id="backupMsg"></div>
+</form></dialog>
+
+<script id="logic">
+// ---- Reguły metody (czyste funkcje, bez DOM) ----
+const HF=['wet','stretch','clear'], LF=['moist','sticky','cloudy'];
+const hasMucus=d=>!!(d&&d.m&&[...HF,...LF].some(k=>d.m[k]));
+const hasHF=d=>!!(d&&d.m&&HF.some(k=>d.m[k]));
+const mucusRecorded=d=>!!(d&&d.m&&(hasMucus(d)||d.m.dry));
+function cervScore(d){
+  if(!d||!d.c) return null; const c=d.c;
+  if(c.pos==null&&c.open==null&&c.firm==null) return null;
+  return (c.pos||0)+(c.open||0)+(c.firm==='M'?1:0);
+}
+// Reguła obliczeniowa: ostatni dzień niepłodności przedowulacyjnej
+function calcRule(history){
+  const n=history.length+1, lens=history.map(h=>h.len);
+  if(n<=3) return {n,day:null,why:'Cykle 1–3: nie korzystamy z obliczeń, fazy niepłodności przedowulacyjnej nie wyznaczamy.'};
+  if(!history[history.length-1].rise) return {n,day:null,why:'Poprzedni cykl był jednofazowy (bez wzrostu PTC), więc w tym cyklu nie wyznaczamy fazy niepłodności przedowulacyjnej.'};
+  let day,why;
+  if(n<=6){
+    const m=Math.min(...lens);
+    if(m>=26){day=5;why='Cykle 4–6: pierwsze 5 dni (dotychczasowe cykle miały co najmniej 26 dni).';}
+    else{day=m-21;why=`Cykle 4–6, najkrótszy cykl ${m} dni: ${m} − 21 = ${day}.`;}
+  }else if(n<=12){
+    const m=Math.min(...lens); day=m-21; why=`Cykle 7–12: najkrótszy z dotychczasowych (${m}) − 21 = ${day}.`;
+  }else{
+    const m=Math.min(...lens.slice(-12)); day=m-20; why=`Najkrótszy z ostatnich 12 cykli (${m}) − 20 = ${day}.`;
+  }
+  if(day<1) return {n,day:null,why:why+' Wynik poniżej 1, więc brak fazy niepłodności przedowulacyjnej.'};
+  return {n,day,why};
+}
+// Skok PTC: 3 temperatury powyżej linii nad 6 poprzedzającymi, trzecia o min. 0,20°C wyżej
+function tempRise(days){
+  const v=Object.keys(days).map(Number).sort((a,b)=>a-b)
+    .filter(k=>days[k].t!=null&&!days[k].dist).map(k=>({day:k,t:days[k].t}));
+  for(let i=6;i<v.length;i++){
+    const six=v.slice(i-6,i), max6=Math.max(...six.map(x=>x.t));
+    if(v[i].t<=max6) continue;
+    const base={cover:max6,lows:six.map(x=>x.day),first:v[i].day};
+    const h2=v[i+1],h3=v[i+2],h4=v[i+3];
+    if(!h2) return {...base,status:'pending',highs:[v[i].day],need:'Potrzebne jeszcze dwie temperatury powyżej linii.'};
+    if(h2.t<=max6) continue;
+    if(!h3) return {...base,status:'pending',highs:[v[i].day,h2.day],need:'Potrzebna jeszcze trzecia temperatura powyżej linii.'};
+    if(h3.t<=max6) continue;
+    const highs=[v[i].day,h2.day,h3.day];
+    if(h3.t>=max6+20) return {...base,status:'ok',highs,third:h3.day,exception:false};
+    if(!h4) return {...base,status:'pending',highs,need:'Trzecia temperatura nie jest o 0,2°C wyższa. Czekamy na czwartą powyżej linii.'};
+    if(h4.t>max6) return {...base,status:'ok',highs:[...highs,h4.day],third:h4.day,exception:true};
+  }
+  return {status:'none'};
+}
+function peakCandidates(days,last,isCand){
+  const out=[]; for(let d=1;d<=last-3;d++) if(isCand(d)) out.push(d); return out;
+}
+function interpret(history,days,override){
+  override=override||{};
+  const keys=Object.keys(days).map(Number).sort((a,b)=>a-b), last=keys.length?keys[keys.length-1]:0;
+  const calc=calcRule(history);
+  let bleedEnd=0; for(let d=1;d<=last;d++){ if(days[d]&&days[d].b) bleedEnd=d; else if(d>bleedEnd+2) break; }
+  const firstMucus=keys.find(d=>hasMucus(days[d]))||null;
+  const firstHF=keys.find(d=>hasHF(days[d]))||null;
+  const firstCerv=keys.find(d=>d>bleedEnd&&cervScore(days[d])>0)||null;
+  const cervObserved=keys.some(d=>cervScore(days[d])!=null);
+  const starts=[calc.day!=null?calc.day+1:1,firstMucus,firstCerv].filter(x=>x!=null);
+  const fertileStart=Math.min(...starts);
+  let startWhy=calc.day==null?'brak fazy niepłodności przedowulacyjnej':'dzień po dniu z obliczeń';
+  if(calc.day!=null&&firstMucus&&firstMucus<=calc.day&&firstMucus===fertileStart) startWhy='śluz pojawił się wcześniej niż dzień z obliczeń';
+  else if(calc.day!=null&&firstCerv&&firstCerv<=calc.day&&firstCerv===fertileStart) startWhy='zmiana szyjki wcześniej niż dzień z obliczeń';
+  const rise=tempRise(days);
+  const mC=peakCandidates(days,last,d=>hasHF(days[d])&&[1,2,3].every(i=>mucusRecorded(days[d+i])&&!hasHF(days[d+i])));
+  let runMax=0; const cC=[];
+  for(let d=bleedEnd+1;d<=last;d++){
+    const s=cervScore(days[d]); if(s==null) continue;
+    if(s>0&&s>=runMax&&d<=last-3&&[1,2,3].every(i=>{const x=cervScore(days[d+i]);return x!=null&&x<s;})) cC.push(d);
+    runMax=Math.max(runMax,s);
+  }
+  const t3=rise.status==='ok'?rise.third:null;
+  // szczyt: pierwszy kandydat, po którym do końca fazy płodności nie wraca objaw wysokiej płodności
+  function pick(c,back){
+    for(const p of c){ const end=Math.max(p+3,t3||0); let ok=true;
+      for(let d=p+1;d<=Math.min(end,last);d++) if(back(d,p)){ok=false;break;}
+      if(ok) return p; }
+    return null;
+  }
+  const mucusPeak=override.mucus||pick(mC,d=>hasHF(days[d]));
+  const cervPeak=override.cerv||pick(cC,(d,p)=>cervScore(days[d])>=cervScore(days[p]));
+  let end=null, missing=[];
+  if(!t3) missing.push('trzecia temperatura powyżej linii pokrywającej');
+  if(!mucusPeak) missing.push('szczyt śluzu i trzy dni po nim');
+  if(cervObserved&&!cervPeak) missing.push('szczyt szyjki i trzy dni po nim');
+  if(!missing.length) end=Math.max(t3,mucusPeak+3,cervObserved?cervPeak+3:0);
+  return {calc,last,firstMucus,firstHF,firstCerv,cervObserved,fertileStart,startWhy,rise,mucusPeak,cervPeak,t3,end,missing};
+}
+function dayStatus(r,d){
+  if(d<r.fertileStart) return 'pre';
+  if(r.end==null||d<r.end) return 'fert';
+  return d===r.end?'last':'post';
+}
+if(typeof module!=='undefined') module.exports={calcRule,tempRise,interpret,dayStatus};
+</script>
+
+<script>
+// ---- Stan i zapis ----
+const KEY='npr-karta-v1';
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const parseIso=s=>{const[a,b,c]=s.split('-').map(Number);return new Date(a,b-1,c)};
+const dayDiff=(a,b)=>Math.round((parseIso(b)-parseIso(a))/864e5);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtT=t=>(t/100).toFixed(2).replace('.',',');
+
+function exampleState(){
+  const T={6:3625,7:3665,8:3625,9:3620,10:3625,11:3630,12:3635,13:3625,14:3615,15:3625,16:3620,17:3655,18:3645,19:3655,20:3655,21:3650,22:3650,24:3655,25:3645,26:3660,27:3655,28:3645,29:3645,30:3625,31:3625};
+  const days={};
+  for(let d=1;d<=31;d++){
+    const x={}; if(T[d]) x.t=T[d];
+    if(d===7){x.dist=true;x.note='mało snu';}
+    if(d<=4) x.b='K'; if(d===5) x.b='P';
+    if(d>=6&&d<=10||d>=20) x.m={dry:true};
+    if(d===11) x.m={moist:true,sticky:true};
+    if(d===12) x.m={moist:true,cloudy:true};
+    if(d===13) x.m={wet:true,clear:true};
+    if(d>=14&&d<=16) x.m={wet:true,stretch:true};
+    if(d>=17&&d<=19) x.m={moist:true,sticky:true};
+    if(d>=6&&d<=10||d>=18&&d<=24) x.c={pos:0,open:0,firm:'T'};
+    if(d===11||d===12||d===17) x.c={pos:1,open:1,firm:'M'};
+    if(d===13||d===14) x.c={pos:2,open:1,firm:'M'};
+    if(d===15||d===16) x.c={pos:2,open:2,firm:'M'};
+    days[d]=x;
+  }
+  return {example:true,history:[30,29,30,30,29,30,30,29,30,30,30,29,30].map(len=>({len,rise:true})),
+    cycle:{start:'2009-08-29',days,override:{}},sel:19};
+}
+function emptyState(start){return {example:false,history:[],cycle:{start,days:{},override:{}},sel:1};}
+
+let state;
+function save(){ if(state.example) return; try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){} }
+function load(hot){
+  try{const s=localStorage.getItem(KEY); if(s) return JSON.parse(s);}catch(e){}
+  if(hot&&hot.cycle) return hot;
+  return exampleState();
+}
+
+// ---- Widok ----
+const $=id=>document.getElementById(id);
+const dateOf=n=>{const d=parseIso(state.cycle.start);d.setDate(d.getDate()+n-1);return d};
+const todayDay=()=>state.example?null:dayDiff(state.cycle.start,iso(new Date()))+1;
+function nDays(r){const t=todayDay()||0;return Math.min(60,Math.max(32,r.last+3,t<=60?t+1:0));}
+const day=n=>state.cycle.days[n]||(state.cycle.days[n]={});
+
+function chart(r,N){
+  const W=22,RH=11,LW=88,days=state.cycle.days;
+  let ts=Object.values(days).filter(d=>d.t!=null).map(d=>d.t);
+  const tMax=Math.max(3730,...ts.map(t=>Math.ceil(t/5)*5)), tMin=Math.min(3600,...ts.map(t=>Math.floor(t/5)*5));
+  const rowsT=(tMax-tMin)/5+1, top=18, hT=rowsT*RH;
+  const y=t=>top+(tMax-t)/5*RH+RH/2, x=d=>(d-1)*W+W/2;
+  const rows=[['day','DZIEŃ CYKLU'],['b','KRWAWIENIE'],['ps','SZCZYT ŚLUZU'],['wet','MOKRO/ŚLISKO'],['stretch','ROZCIĄGLIWY'],['clear','PRZEJRZYSTY'],['moist','WILGOTNO'],['sticky','LEPKI, GĘSTY'],['cloudy','MĘTNY'],['dry','SUCHO'],['pc','SZCZYT SZYJKI'],['c','SZYJKA'],['firm','TWARDOŚĆ'],['f','DNI PŁODNE'],['x','WSPÓŁŻYCIE']];
+  const RB=18, H=top+hT+rows.length*RB, ry=i=>top+hT+i*RB;
+  let L=`<svg width="${LW}" height="${H}" role="img" aria-label="Opisy wierszy karty">`, S=`<svg width="${N*W}" height="${H}" id="chartSvg" role="img" aria-label="Karta obserwacji cyklu">`;
+  // tło: zaznaczony dzień, dni płodne
+  for(let d=1;d<=N;d++){
+    const st=dayStatus(r,d);
+    if(st==='fert'||st==='last') S+=`<rect x="${(d-1)*W}" y="${ry(13)}" width="${W}" height="${RB}" fill="var(--fertile-bg)"/>`;
+    else S+=`<rect x="${(d-1)*W}" y="${ry(13)}" width="${W}" height="${RB}" fill="var(--safe-bg)"/>`;
+  }
+  S+=`<rect x="${(state.sel-1)*W}" y="0" width="${W}" height="${H}" fill="var(--accent)" opacity=".14"/>`;
+  for(let i=0;i<rowsT;i++){
+    const t=tMax-i*5, yy=top+i*RH;
+    L+=`<text x="${LW-6}" y="${yy+RH-2}" text-anchor="end" class="lab">${fmtT(t)}</text>`;
+    S+=`<line x1="0" x2="${N*W}" y1="${yy}" y2="${yy}" stroke="var(--grid)" stroke-width="${t%50===0?1.2:.5}"/>`;
+  }
+  for(let d=0;d<=N;d++) S+=`<line x1="${d*W}" x2="${d*W}" y1="${top}" y2="${H}" stroke="var(--grid)" stroke-width=".5"/>`;
+  rows.forEach((rw,i)=>{
+    L+=`<text x="${LW-6}" y="${ry(i)+RB-5}" text-anchor="end" class="lab">${rw[1]}</text>`;
+    S+=`<line x1="0" x2="${N*W}" y1="${ry(i)}" y2="${ry(i)}" stroke="var(--grid)" stroke-width="${[0,2,10,13].includes(i)?1.4:.5}"/>`;
+  });
+  L+=`<text x="${LW-6}" y="12" text-anchor="end" class="lab">DATA</text>`;
+  const txt=(d,i,s,extra='')=>`<text x="${x(d)}" y="${ry(i)+RB-5}" text-anchor="middle" ${extra}>${s}</text>`;
+  for(let d=1;d<=N;d++){
+    const o=days[d]||{}, m=o.m||{};
+    S+=`<text x="${x(d)}" y="12" text-anchor="middle" class="lab">${dateOf(d).getDate()}</text>`;
+    S+=txt(d,0,d,'font-weight="700"');
+    if(o.b) S+=txt(d,1,o.b==='K'?'K':'Pl');
+    ['wet','stretch','clear','moist','sticky','cloudy','dry'].forEach((k,j)=>{ if(m[k]) S+=txt(d,3+j,'×','font-weight="700" font-size="13"'); });
+    if(r.mucusPeak){ if(d===r.mucusPeak) S+=`<rect x="${(d-1)*W}" y="${ry(2)}" width="${W}" height="${RB}" fill="var(--safe)"/>`+txt(d,2,'S','fill="var(--card)" font-weight="700"'); else if(d>r.mucusPeak&&d<=r.mucusPeak+3) S+=txt(d,2,d-r.mucusPeak); }
+    if(r.cervPeak){ if(d===r.cervPeak) S+=`<rect x="${(d-1)*W}" y="${ry(10)}" width="${W}" height="${RB}" fill="var(--safe)"/>`+txt(d,10,'S','fill="var(--card)" font-weight="700"'); else if(d>r.cervPeak&&d<=r.cervPeak+3) S+=txt(d,10,d-r.cervPeak); }
+    if(o.c&&(o.c.pos!=null||o.c.open!=null)){
+      const op=o.c.open||0, cy=ry(11)+RB/2+3-(o.c.pos||0)*3;
+      S+=`<circle cx="${x(d)}" cy="${cy}" r="${2+op*1.5}" fill="${op?'none':'var(--ink)'}" stroke="var(--ink)" stroke-width="1.2"/>`;
+    }
+    if(o.c&&o.c.firm) S+=txt(d,12,o.c.firm);
+    const st=dayStatus(r,d);
+    if(d===r.fertileStart) S+=txt(d,13,'P','font-weight="700" fill="var(--fertile)"');
+    if(st==='last') S+=txt(d,13,'P/X','font-weight="700" font-size="8.5" fill="var(--fertile)"');
+    if(o.x) S+=txt(d,14,(o.x.am?'X':'')+'/'+(o.x.pm?'X':''),'font-size="9"');
+  }
+  // linia pokrywająca i wykres
+  if(r.rise.status!=='none'){
+    const yc=y(r.rise.cover)-RH/2, x1=x(r.rise.lows[0])-W/2, x2=Math.min(N*W,x(r.rise.highs[r.rise.highs.length-1])+W*4);
+    S+=`<line x1="${x1}" x2="${x2}" y1="${yc}" y2="${yc}" stroke="var(--fertile)" stroke-width="2"/>`;
+  }
+  let prev=null;
+  for(let d=1;d<=N;d++){
+    const o=days[d]; if(!o||o.t==null){ prev=null; continue; }
+    if(o.dist){ S+=`<circle cx="${x(d)}" cy="${y(o.t)}" r="5" fill="none" stroke="var(--warn)" stroke-width="1.5"/><circle cx="${x(d)}" cy="${y(o.t)}" r="2" fill="var(--warn)"/>`; continue; }
+    if(prev) S+=`<line x1="${x(prev)}" y1="${y(days[prev].t)}" x2="${x(d)}" y2="${y(o.t)}" stroke="var(--line)" stroke-width="1.6"/>`;
+    prev=d;
+  }
+  for(let d=1;d<=N;d++){ const o=days[d]; if(o&&o.t!=null&&!o.dist) S+=`<circle cx="${x(d)}" cy="${y(o.t)}" r="3" fill="var(--line)"/>`; }
+  if(r.rise.status!=='none'){
+    r.rise.lows.forEach((d,i)=>{S+=`<text x="${x(d)}" y="${y(days[d].t)+14}" text-anchor="middle" class="lab">${6-i}</text>`;});
+    r.rise.highs.forEach((d,i)=>{S+=`<text x="${x(d)}" y="${y(days[d].t)-6}" text-anchor="middle" font-weight="700" fill="var(--fertile)">${i+1}</text>`;});
+  }
+  return `<div class="chartwrap">${L}</svg><div class="chartscroll" id="scroll">${S}</svg></div></div>`;
+}
+
+function chip(label,on,act){return `<button type="button" class="chip" aria-pressed="${!!on}" data-act="${act}">${label}</button>`;}
+
+function editor(){
+  const n=state.sel,o=state.cycle.days[n]||{},m=o.m||{},c=o.c||{},x=o.x||{};
+  const d=dateOf(n).toLocaleDateString('pl-PL',{weekday:'short',day:'numeric',month:'long'});
+  return `<section aria-label="Wpis dnia">
+  <div class="daynav"><button type="button" data-act="prev" aria-label="Poprzedni dzień">‹</button>
+    <div style="text-align:center"><strong>Dzień ${n}</strong><div class="sub">${d}</div></div>
+    <button type="button" data-act="next" aria-label="Następny dzień">›</button></div>
+  <div class="field"><label for="temp">Temperatura (PTC)</label>
+    <div class="temp"><button type="button" data-act="t-" aria-label="Mniej o 0,05">−</button>
+    <input type="text" inputmode="decimal" id="temp" placeholder="36,50" value="${o.t!=null?fmtT(o.t):''}">
+    <button type="button" data-act="t+" aria-label="Więcej o 0,05">+</button>
+    ${chip('Pomiar zakłócony',o.dist,'dist')}</div>
+    ${o.dist?`<input type="text" id="note" placeholder="Przyczyna zakłócenia, np. mało snu" value="${esc(o.note||'')}" aria-label="Przyczyna zakłócenia">`:''}
+    <div class="sub">Zapis z dokładnością do 0,05°C, jak na karcie. Zakłócony pomiar jest pomijany w interpretacji.</div></div>
+  <div class="field"><span class="l">Krwawienie</span><div class="chips">${chip('Krwawienie',o.b==='K','b:K')}${chip('Plamienie',o.b==='P','b:P')}</div></div>
+  <div class="field"><span class="l">Śluz wysoce płodny</span><div class="chips">${chip('Mokro / ślisko',m.wet,'m:wet')}${chip('Rozciągliwy',m.stretch,'m:stretch')}${chip('Przejrzysty',m.clear,'m:clear')}</div></div>
+  <div class="field"><span class="l">Śluz mniej płodny</span><div class="chips">${chip('Wilgotno',m.moist,'m:moist')}${chip('Lepki, gęsty',m.sticky,'m:sticky')}${chip('Mętny',m.cloudy,'m:cloudy')}</div></div>
+  <div class="field"><span class="l">Brak śluzu</span><div class="chips">${chip('Sucho',m.dry,'m:dry')}${chip('Wydzielina nietypowa',o.atyp,'atyp')}</div></div>
+  <div class="field"><span class="l">Szyjka: pozycja</span><div class="chips">${chip('Nisko',c.pos===0,'c:pos:0')}${chip('Pośrednio',c.pos===1,'c:pos:1')}${chip('Wysoko',c.pos===2,'c:pos:2')}</div></div>
+  <div class="field"><span class="l">Szyjka: rozwarcie</span><div class="chips">${chip('Zamknięta',c.open===0,'c:open:0')}${chip('Uchylona',c.open===1,'c:open:1')}${chip('Otwarta',c.open===2,'c:open:2')}</div></div>
+  <div class="field"><span class="l">Szyjka: twardość</span><div class="chips">${chip('Twarda (T)',c.firm==='T','c:firm:T')}${chip('Miękka (M)',c.firm==='M','c:firm:M')}</div></div>
+  <div class="field"><span class="l">Objawy dodatkowe</span><div class="chips">${chip('Ból owulacyjny',o.pain,'pain')}${chip('Napięcie w piersiach',o.breast,'breast')}</div></div>
+  <div class="field"><span class="l">Współżycie</span><div class="chips">${chip('Rano',x.am,'x:am')}${chip('Wieczór',x.pm,'x:pm')}</div></div>
+  </section>`;
+}
+
+function statusBox(r){
+  const t=todayDay(), d=t&&t<=60?t:null;
+  if(!d){
+    if(r.end) return `<section class="status safe"><b>Faza płodności kończy się wieczorem ${r.end}. dnia cyklu</b>Początek fazy płodności: dzień ${r.fertileStart}.</section>`;
+    return `<section class="status fert"><b>Koniec fazy płodności jeszcze niewyznaczony</b>Początek fazy płodności: dzień ${r.fertileStart}.</section>`;
+  }
+  const st=dayStatus(r,d), head=`Dziś: dzień ${d}. `;
+  if(st==='pre') return `<section class="status safe"><b>${head}Niepłodność przedowulacyjna</b>Trwa do końca dnia ${r.fertileStart-1}, o ile wcześniej nie pojawi się śluz ani zmiana odczucia.</section>`;
+  if(st==='last') return `<section class="status fert"><b>${head}Ostatni dzień płodny</b>Od wieczora zaczyna się niepłodność poowulacyjna.</section>`;
+  if(st==='post') return `<section class="status safe"><b>${head}Niepłodność poowulacyjna</b>Trwa od wieczora ${r.end}. dnia cyklu.</section>`;
+  return `<section class="status fert"><b>${head}Dzień płodny</b>${r.end?`Faza płodności kończy się wieczorem dnia ${r.end}.`:'Do końca fazy płodności brakuje: '+r.missing.join(', ')+'.'}</section>`;
+}
+
+function steps(r){
+  const h=state.history, prev=h[h.length-1], ov=state.cycle.override||{};
+  const li=(n,t,d)=>`<li><span class="n">${n}</span><div><div class="t">${t}</div><div class="d">${d}</div></div></li>`;
+  let s='';
+  s+=li(1,`To ${r.calc.n}. obserwowany cykl`,r.calc.n<=3?'W pierwszych trzech cyklach nie korzystamy z obliczeń.':'Można korzystać z obliczeń.');
+  s+=li(2,prev?(prev.rise?'Poprzedni cykl był dwufazowy':'Poprzedni cykl był jednofazowy'):'Brak poprzedniego cyklu',prev?(prev.rise?'Był wzrost PTC.':'Nie było wzrostu PTC, więc nie wyznaczamy niepłodności przedowulacyjnej.'):'Dodaj wcześniejsze cykle w historii, jeśli były obserwowane.');
+  s+=li(3,r.calc.day!=null?`Ostatni dzień niepłodności przedowulacyjnej wg obliczeń: ${r.calc.day}`:'Brak dnia z obliczeń',r.calc.why);
+  s+=li(4,`Faza płodności zaczyna się w dniu ${r.fertileStart}`,`Powód: ${r.startWhy}.${r.firstMucus?` Pierwszy śluz: dzień ${r.firstMucus}.`:''}`);
+  const dist=Object.keys(state.cycle.days).filter(k=>state.cycle.days[k].dist);
+  s+=li(5,'Obserwacje i pomiary',dist.length?`Zakłócone pomiary PTC (pominięte): dzień ${dist.join(', ')}.`:'Brak zakłóconych pomiarów.');
+  s+=li(6,r.mucusPeak?`Szczyt śluzu: dzień ${r.mucusPeak}, trzeci dzień po szczycie: ${r.mucusPeak+3}`:'Szczyt śluzu jeszcze niewyznaczony',
+    (r.mucusPeak?'Ostatni dzień ze śluzem o cechach wysoce płodnych. ':'Szczyt widać dopiero po trzech kolejnych dniach bez cech śluzu wysoce płodnego. ')+
+    (r.cervObserved?(r.cervPeak?`Szczyt szyjki: dzień ${r.cervPeak}, trzeci dzień po: ${r.cervPeak+3}.`:'Szczyt szyjki jeszcze niewyznaczony.'):'Szyjka nie jest obserwowana.')+
+    `<div class="row" style="margin-top:6px"><label class="sub" for="ovM">Własny szczyt śluzu</label><input type="number" id="ovM" min="1" max="60" style="width:5em" value="${ov.mucus||''}"><label class="sub" for="ovC">Własny szczyt szyjki</label><input type="number" id="ovC" min="1" max="60" style="width:5em" value="${ov.cerv||''}"></div>`);
+  let t;
+  if(r.rise.status==='ok') t=li(7,`Trzecia temperatura powyżej linii: dzień ${r.t3}`,`Linia pokrywająca nad temperaturą ${fmtT(r.rise.cover)}°C (najwyższa z sześciu w dniach ${r.rise.lows[0]}–${r.rise.lows[5]}).`+(r.rise.exception?'<div class="note">Trzecia temperatura nie była o 0,2°C wyższa, więc policzono czwartą powyżej linii. Sprawdź tę regułę w swoich materiałach lub u nauczyciela NPR.</div>':' Warunek 0,2°C spełniony.'));
+  else if(r.rise.status==='pending') t=li(7,'Skok PTC w toku',`Pierwsza wyższa temperatura: dzień ${r.rise.first}. ${r.rise.need}`);
+  else t=li(7,'Skoku PTC jeszcze nie widać','Potrzeba sześciu niezakłóconych temperatur niższych i trzech kolejnych powyżej linii.');
+  s+=t;
+  s+=li(8,r.end?`Koniec fazy płodności: wieczór dnia ${r.end}`:'Koniec fazy płodności niewyznaczony',r.end?'Najpóźniejszy z dni z punktów 6 i 7. Wieczorem tego dnia zaczyna się niepłodność poowulacyjna.':'Brakuje: '+r.missing.join(', ')+'.');
+  s+=li(9,'Statystyka cyklu','Uzupełni się w tabeli poniżej. Długość cyklu i fazy lutealnej pojawi się po rozpoczęciu nowego cyklu.');
+  return `<section><h2>Interpretacja krok po kroku</h2><ol class="steps">${s}</ol></section>`;
+}
+
+function stats(r){
+  const h=state.history, lens=h.map(x=>x.len).slice(-12), v=x=>x==null?'–':x;
+  const rows=[['Cykl nr',r.calc.n],['Najdłuższy z ostatnich '+lens.length+' cykli',lens.length?Math.max(...lens):null],['Najkrótszy z ostatnich '+lens.length+' cykli',lens.length?Math.min(...lens):null],
+    ['Wzrost temperatury w poprzednim cyklu',h.length?(h[h.length-1].rise?'tak':'nie'):null],['Dzień z obliczeń (najkrótszy minus 21/20)',r.calc.day],
+    ['Dzień wystąpienia pierwszego śluzu',r.firstMucus],['Pierwszy dzień śluzu wysoce płodnego',r.firstHF],['Dzień szczytu objawu śluzu',r.mucusPeak],['Dzień szczytu objawu śluzu +3',r.mucusPeak?r.mucusPeak+3:null],
+    ['Dzień szczytu objawu szyjki',r.cervPeak],['Dzień szczytu objawu szyjki +3',r.cervPeak?r.cervPeak+3:null],['Trzeci dzień temperatury powyżej linii',r.t3]];
+  const hist=h.length?`<div class="tablescroll"><table><tr><th>Cykl</th><th>Początek</th><th>Długość</th><th>Wzrost PTC</th><th>Faza lutealna</th></tr>${h.map((x,i)=>`<tr><td>${i+1}</td><td>${x.start?esc(x.start):'–'}</td><td>${x.len}</td><td>${x.rise?'tak':'nie'}</td><td>${x.luteal||'–'}</td></tr>`).join('')}</table></div>`:'<div class="sub">Brak zapisanych cykli.</div>';
+  return `<section><h2>Statystyka cyklu</h2><table>${rows.map(x=>`<tr><td>${x[0]}</td><td class="num">${v(x[1])}</td></tr>`).join('')}</table></section>
+  <section><h2>Historia cykli</h2>${hist}<div class="row" style="margin-top:12px"><button type="button" data-act="addHist">Dodaj wcześniejszy cykl</button>${h.length&&!state.example?'<button type="button" data-act="delHist">Usuń ostatni</button>':''}<button type="button" data-act="backup">Kopia danych</button></div></section>`;
+}
+
+let R;
+function render(keepScroll){
+  const sc=$('scroll'), left=sc?sc.scrollLeft:null;
+  R=interpret(state.history,state.cycle.days,state.cycle.override);
+  const N=nDays(R); if(state.sel>N) state.sel=N;
+  $('app').innerHTML=`<div class="top"><div><h1>Karta cyklu</h1><div class="sub">Metoda objawowo-termiczna podwójnego sprawdzenia · początek cyklu ${dateOf(1).toLocaleDateString('pl-PL')}</div></div>
+    <button type="button" class="primary" data-act="new">Nowy cykl</button></div>
+  ${state.example?'<section class="example"><div><strong>To jest przykład: cykl Agnieszki z książeczki.</strong><div class="sub">Zmiany w przykładzie nie są zapisywane.</div></div><button type="button" class="primary" data-act="new">Zacznij własną kartę</button></section>':''}
+  ${statusBox(R)}
+  <section><h2>Karta obserwacji</h2>${chart(R,N)}<div class="sub" style="margin-top:8px">Dotknij kolumny, aby wybrać dzień. Różowa linia to linia pokrywająca.</div></section>
+  ${editor()}${steps(R)}${stats(R)}
+  <footer>Aplikacja liczy według reguł z karty i pokazuje, z której reguły wynika wynik. Nie zastępuje nauczyciela NPR ani lekarza. W razie wątpliwości przy interpretacji rozstrzyga nauczyciel metody.</footer>`;
+  const s2=$('scroll');
+  if(keepScroll&&left!=null) s2.scrollLeft=left; else s2.scrollLeft=Math.max(0,(state.sel-1)*22-s2.clientWidth/2);
+  save();
+}
+
+function setTemp(v){
+  const o=day(state.sel);
+  if(v==null) delete o.t; else o.t=Math.round(v/5)*5;
+}
+function act(a){
+  const o=day(state.sel), p=a.split(':');
+  if(a==='prev'){ if(state.sel>1) state.sel--; return render(); }
+  if(a==='next'){ state.sel++; return render(); }
+  if(a==='t-'||a==='t+'){
+    let t=o.t; if(t==null){ for(let d=state.sel-1;d>=1&&t==null;d--) t=(state.cycle.days[d]||{}).t; if(t==null) t=3650; else return setTemp(t),render(true); }
+    setTemp(t+(a==='t+'?5:-5));
+  }
+  else if(a==='dist') o.dist=!o.dist;
+  else if(p[0]==='b') o.b=o.b===p[1]?undefined:p[1];
+  else if(p[0]==='m'){ o.m=o.m||{}; o.m[p[1]]=!o.m[p[1]]; if(p[1]==='dry'&&o.m.dry) o.m={dry:true}; else if(o.m[p[1]]) o.m.dry=false; }
+  else if(p[0]==='c'){ o.c=o.c||{}; const v=p[1]==='firm'?p[2]:+p[2]; o.c[p[1]]=o.c[p[1]]===v?undefined:v; if(o.c[p[1]]===undefined) delete o.c[p[1]]; }
+  else if(p[0]==='x'){ o.x=o.x||{}; o.x[p[1]]=!o.x[p[1]]; }
+  else if(['atyp','pain','breast'].includes(a)) o[a]=!o[a];
+  else if(a==='new'){ $('newStart').value=iso(new Date()); $('dlgNew').showModal(); return; }
+  else if(a==='addHist'){ $('dlgHist').showModal(); return; }
+  else if(a==='delHist'){ state.history.pop(); }
+  else if(a==='backup'){ $('backupText').value=JSON.stringify(state); $('backupMsg').textContent=''; $('dlgBackup').showModal(); return; }
+  render(true);
+}
+
+function start(hot){
+  state=load(hot);
+  if(!state.example){ const t=todayDay(); if(t>=1&&t<=60) state.sel=t; }
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-act]'); if(b) return act(b.dataset.act);
+    const svg=e.target.closest('#chartSvg');
+    if(svg){ const n=Math.floor((e.clientX-svg.getBoundingClientRect().left)/22)+1; if(n>=1){ state.sel=n; render(true); } }
+  });
+  document.addEventListener('change',e=>{
+    const id=e.target.id;
+    if(id==='temp'){ const v=parseFloat(e.target.value.replace(',','.')); setTemp(v>=34&&v<=42?Math.round(v*100):null); render(true); }
+    else if(id==='note'){ day(state.sel).note=e.target.value; save(); }
+    else if(id==='ovM'||id==='ovC'){ const o=state.cycle.override=state.cycle.override||{}; const v=parseInt(e.target.value)||null; o[id==='ovM'?'mucus':'cerv']=v; render(true); }
+  });
+  $('formNew').addEventListener('submit',e=>{
+    if(e.submitter&&e.submitter.value!=='ok') return;
+    const s=$('newStart').value; if(!s) return;
+    if(state.example) state=emptyState(s);
+    else{
+      const len=dayDiff(state.cycle.start,s);
+      if(len<10){ e.preventDefault(); $('newStart').setCustomValidity('Data musi być co najmniej 10 dni po początku bieżącego cyklu.'); $('newStart').reportValidity(); return; }
+      const first=R.rise.status==='ok'?R.rise.first:null;
+      state.history.push({len,rise:R.rise.status==='ok',start:state.cycle.start,luteal:first?len-first+1:null,days:state.cycle.days});
+      state.cycle={start:s,days:{},override:{}};
+    }
+    state.sel=Math.max(1,todayDay()||1); render();
+  });
+  $('newStart').addEventListener('input',e=>e.target.setCustomValidity(''));
+  $('formHist').addEventListener('submit',e=>{
+    if(e.submitter&&e.submitter.value!=='ok') return;
+    const len=parseInt($('histLen').value); if(!len) return;
+    if(state.example){ state=emptyState(iso(new Date())); }
+    state.history.push({len,rise:$('histRise').checked}); $('histLen').value=''; render(true);
+  });
+  $('btnCopy').addEventListener('click',()=>{ const t=$('backupText'); t.select();
+    (navigator.clipboard?navigator.clipboard.writeText(t.value):Promise.reject()).then(()=>$('backupMsg').textContent='Skopiowano.',()=>$('backupMsg').textContent='Zaznaczono tekst. Skopiuj go ręcznie.'); });
+  $('btnLoad').addEventListener('click',()=>{ try{ const s=JSON.parse($('backupText').value); if(!s.cycle||!s.history) throw 0; s.example=false; state=s; $('dlgBackup').close(); render(); }catch(err){ $('backupMsg').textContent='Tego tekstu nie da się wczytać. Wklej całą kopię, od pierwszej do ostatniej klamry.'; } });
+  window.claude?.hot?.snapshot?.(()=>state);
+  render();
+}
+if('serviceWorker' in navigator&&location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
