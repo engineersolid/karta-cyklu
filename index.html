@@ -192,13 +192,16 @@ function interpret(history,days,override){
     return null;
   }
   const mucusPeak=override.mucus||pick(mC,d=>hasHF(days[d]));
+  // szczyt wstępny: ustalany już następnego dnia, gdy śluz traci cechy wysoce płodne
+  let mucusPeakProv=null;
+  if(!mucusPeak){ const l=keys.filter(d=>hasHF(days[d])).pop(); if(l&&mucusRecorded(days[l+1])&&!hasHF(days[l+1])) mucusPeakProv=l; }
   const cervPeak=override.cerv||pick(cC,(d,p)=>cervScore(days[d])>=cervScore(days[p]));
   let end=null, missing=[];
   if(!t3) missing.push('trzecia temperatura powyżej linii pokrywającej');
   if(!mucusPeak) missing.push('szczyt śluzu i trzy dni po nim');
   if(cervObserved&&!cervPeak) missing.push('szczyt szyjki i trzy dni po nim');
   if(!missing.length) end=Math.max(t3,mucusPeak+3,cervObserved?cervPeak+3:0);
-  return {calc,last,firstMucus,firstHF,firstCerv,cervObserved,fertileStart,startWhy,rise,mucusPeak,cervPeak,t3,end,missing};
+  return {calc,last,firstMucus,firstHF,firstCerv,cervObserved,fertileStart,startWhy,rise,mucusPeak,mucusPeakProv,cervPeak,t3,end,missing};
 }
 function dayStatus(r,d){
   if(d<r.fertileStart) return 'pre';
@@ -291,7 +294,8 @@ function chart(r,N){
     S+=txt(d,0,d,'font-weight="700"');
     if(o.b) S+=txt(d,1,o.b==='K'?'K':'Pl');
     ['wet','stretch','clear','moist','sticky','cloudy','dry'].forEach((k,j)=>{ if(m[k]) S+=txt(d,3+j,'×','font-weight="700" font-size="13"'); });
-    if(r.mucusPeak){ if(d===r.mucusPeak) S+=`<rect x="${(d-1)*W}" y="${ry(2)}" width="${W}" height="${RB}" fill="var(--safe)"/>`+txt(d,2,'S','fill="var(--card)" font-weight="700"'); else if(d>r.mucusPeak&&d<=r.mucusPeak+3) S+=txt(d,2,d-r.mucusPeak); }
+    const mp=r.mucusPeak||r.mucusPeakProv;
+    if(mp){ if(d===mp) S+=`<rect x="${(d-1)*W}" y="${ry(2)}" width="${W}" height="${RB}" fill="var(--safe)"/>`+txt(d,2,'S','fill="var(--card)" font-weight="700"'); else if(d>mp&&d<=mp+3&&(r.mucusPeak||d<=r.last)) S+=txt(d,2,d-mp); }
     if(r.cervPeak){ if(d===r.cervPeak) S+=`<rect x="${(d-1)*W}" y="${ry(10)}" width="${W}" height="${RB}" fill="var(--safe)"/>`+txt(d,10,'S','fill="var(--card)" font-weight="700"'); else if(d>r.cervPeak&&d<=r.cervPeak+3) S+=txt(d,10,d-r.cervPeak); }
     if(o.c&&(o.c.pos!=null||o.c.open!=null)){
       const op=o.c.open||0, cy=ry(11)+RB/2+3-(o.c.pos||0)*3;
@@ -374,12 +378,12 @@ function steps(r){
   s+=li(4,`Faza płodności zaczyna się w dniu ${r.fertileStart}`,`Powód: ${r.startWhy}.${r.firstMucus?` Pierwszy śluz: dzień ${r.firstMucus}.`:''}`);
   const cd=cur().cycle.days, dist=Object.keys(cd).filter(k=>cd[k].dist);
   s+=li(5,'Obserwacje i pomiary',dist.length?`Zakłócone pomiary PTC (pominięte): dzień ${dist.join(', ')}.`:'Brak zakłóconych pomiarów.');
-  s+=li(6,r.mucusPeak?`Szczyt śluzu: dzień ${r.mucusPeak}, trzeci dzień po szczycie: ${r.mucusPeak+3}`:'Szczyt śluzu jeszcze niewyznaczony',
-    (r.mucusPeak?'Ostatni dzień ze śluzem o cechach wysoce płodnych. ':'Szczyt widać dopiero po trzech kolejnych dniach bez cech śluzu wysoce płodnego. ')+
+  s+=li(6,r.mucusPeak?`Szczyt śluzu: dzień ${r.mucusPeak}, trzeci dzień po szczycie: ${r.mucusPeak+3}`:r.mucusPeakProv?`Szczyt śluzu wstępnie: dzień ${r.mucusPeakProv}`:'Szczyt śluzu jeszcze niewyznaczony',
+    (r.mucusPeak?'Ostatni dzień ze śluzem o cechach wysoce płodnych. ':r.mucusPeakProv?`Potwierdzi się, gdy dni ${r.mucusPeakProv+1}–${r.mucusPeakProv+3} będą zapisane bez cech śluzu wysoce płodnego. `:'Szczyt ustala się następnego dnia, gdy śluz traci cechy wysoce płodne albo zanika. ')+
     (r.cervObserved?(r.cervPeak?`Szczyt szyjki: dzień ${r.cervPeak}, trzeci dzień po: ${r.cervPeak+3}.`:'Szczyt szyjki jeszcze niewyznaczony.'):'Szyjka nie jest obserwowana.')+
     (old?(ov.mucus||ov.cerv?' Szczyt wpisany ręcznie.':''):`<div class="row" style="margin-top:6px"><label class="sub" for="ovM">Własny szczyt śluzu</label><input type="number" id="ovM" min="1" max="60" style="width:5em" value="${ov.mucus||''}"><label class="sub" for="ovC">Własny szczyt szyjki</label><input type="number" id="ovC" min="1" max="60" style="width:5em" value="${ov.cerv||''}"></div>`));
   let t;
-  if(r.rise.status==='ok') t=li(7,`Trzecia temperatura powyżej linii: dzień ${r.t3}`,`Linia pokrywająca nad temperaturą ${fmtT(r.rise.cover)}°C (najwyższa z sześciu w dniach ${r.rise.lows[0]}–${r.rise.lows[5]}).`+(r.rise.exception?'<div class="note">Trzecia temperatura nie była o 0,2°C wyższa, więc policzono czwartą powyżej linii. Sprawdź tę regułę w swoich materiałach lub u nauczyciela NPR.</div>':' Warunek 0,2°C spełniony.'));
+  if(r.rise.status==='ok') t=li(7,`Trzecia temperatura powyżej linii: dzień ${r.t3}`,`Linia pokrywająca nad temperaturą ${fmtT(r.rise.cover)}°C (najwyższa z sześciu w dniach ${r.rise.lows[0]}–${r.rise.lows[5]}).`+(r.rise.exception?'<div class="note">Trzecia temperatura nie była o 0,2°C wyższa od najwyższej z sześciu, więc zgodnie z regułą policzono czwartą, która musi być tylko powyżej linii.</div>':' Warunek 0,2°C spełniony.'));
   else if(r.rise.status==='pending') t=li(7,'Skok PTC w toku',`Pierwsza wyższa temperatura: dzień ${r.rise.first}. ${r.rise.need}`);
   else t=li(7,'Skoku PTC jeszcze nie widać','Potrzeba sześciu niezakłóconych temperatur niższych i trzech kolejnych powyżej linii.');
   s+=t;
