@@ -159,8 +159,16 @@ function tempRise(days,opt){
     .filter(k=>days[k].t!=null&&!days[k].dist).map(k=>({day:k,t:days[k].t}));
   for(let i=6;i<v.length;i++){
     const six=v.slice(i-6,i), max6=Math.max(...six.map(x=>x.t));
-    const ok=x=>strict?x.t>=max6+20:x.t>max6; // metoda termiczna ścisła: każda o min. 0,2°C wyższa
+    const ok=x=>strict?x.t>=max6+20:x.t>max6;
     if(!ok(v[i])) continue;
+    if(strict){ // metoda termiczna ścisła (str. 32, 47): każda o min. 0,2°C wyższa, nie muszą to być kolejne dni; temperatura pod linią przerywa
+      const need=plus?4:3, highs=[]; let j=i, broke=false;
+      for(;j<v.length&&highs.length<need;j++){ if(v[j].t<=max6){broke=true;break;} if(ok(v[j])) highs.push(v[j].day); }
+      const base={cover:max6,lows:six.map(x=>x.day),first:v[i].day,plus,strict};
+      if(broke) continue;
+      if(highs.length<need) return {...base,status:'pending',highs,need:`Potrzebne jeszcze ${need-highs.length} temperatury o min. 0,2°C wyższe.`};
+      return {...base,status:'ok',highs,third:highs[need-1],exception:false};
+    }
     const base={cover:max6,lows:six.map(x=>x.day),first:v[i].day,plus,strict};
     const h2=v[i+1],h3=v[i+2],h4=v[i+3];
     if(!h2) return {...base,status:'pending',highs:[v[i].day],need:'Potrzebne jeszcze dwie temperatury powyżej linii.'};
@@ -264,7 +272,9 @@ function pmnStatus(r,days){
     } else { run=null; st[d]=d<until?'fert':d===until?'last':'pmn'; }
   }
   if(r.rise.status!=='none'){ // zmianie towarzyszy wzrost PTC: płodność trwa do końca wyznaczonego regułami typowymi
-    const p=patches.filter(x=>x.s<=r.rise.first+3).pop(), from=p&&p.until>=r.rise.first-1?p.s:r.rise.first;
+    // łata trwająca w chwili skoku (albo zaczynająca się do 3 dni po nim); od jej początku płodność trwa aż do końca z reguł typowych
+    const f=r.rise.first, act=patches.filter(x=>x.s<=f&&x.until>=f-1), nxt=patches.find(x=>x.s>f&&x.s<=f+3);
+    const from=Math.min(f,act.length?act[0].s:nxt?nxt.s:f);
     for(let d=from;d<=r.last;d++) st[d]=r.end==null||d<r.end?'fert':d===r.end?'last':'post';
     r.riseFrom=from;
   }
